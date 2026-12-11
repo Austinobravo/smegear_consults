@@ -1,0 +1,81 @@
+import type { PrismaClient } from "@/generated/prisma/client";
+
+import { buildSeedData } from "./seed-data";
+
+/** JSON with object keys sorted, so a jsonb round trip (which reorders keys) compares equal. */
+function canonicalJson(value: unknown): string {
+  return JSON.stringify(value, (_key, v: unknown) =>
+    v && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : v,
+  );
+}
+
+/**
+ * Writes the reference data (permissions, system roles, services) idempotently.
+ * Used by `prisma/seed.ts` and by the integration tests. Creates no accounts.
+ */
+export async function applySeed(prisma: PrismaClient) {
+  const data = buildSeedData();
+  await prisma.$transaction(async (tx) => {
+    for (const permission of data.permissions) {
+      await tx.adminPermission.upsert({
+        where: { key: permission.key },
+        create: permission,
+        update: { description: permission.description },
+      });
+    }
+    const permissionIds = new Map(
+      (await tx.adminPermission.findMany({ select: { id: true, key: true } })).map((p) => [p.key, p.id]),
+    );
+
+    for (const { permissionKeys, ...role } of data.roles) {
+      const saved = await tx.adminRole.upsert({
+        where: { key: role.key },
+        create: role,
+        update: { name: role.name, description: role.description, isSystem: true },
+      });
+      // System roles are reset to their definition, so a re-seed repairs drift.
+      await tx.adminRolePermission.deleteMany({ where: { roleId: saved.id } });
+      await tx.adminRolePermission.createMany({
+        data: permissionKeys.map((key) => ({ roleId: saved.id, permissionId: permissionIds.get(key)! })),
+      });
+    }
+
+    for (const { definition, ...service } of data.services) {
+      const saved = await tx.registrationService.upsert({
+        where: { slug: service.slug },
+        create: service,
+        // isActive is left alone: staff may have switched a service off.
+        update: {
+          code: service.code,
+          name: service.name,
+          summary: service.summary,
+          description: service.description,
+          displayOrder: service.displayOrder,
+          currentVersion: service.currentVersion,
+        },
+      });
+      // Definition versions are immutable (a trigger rejects UPDATE): create once, never touch again.
+      const versionKey = { serviceId: saved.id, version: service.currentVersion };
+      const existing = await tx.serviceDefinitionVersion.findUnique({
+        where: { serviceId_version: versionKey },
+        select: { definition: true },
+      });
+      if (!existing) {
+        await tx.serviceDefinitionVersion.create({ data: { ...versionKey, definition } });
+      } else if (canonicalJson(existing.definition) !== canonicalJson(definition)) {
+        // A published version is what past applications were filled in against: never change it in place.
+        throw new Error(
+          `The ${service.slug} definition changed but its version is still ${service.currentVersion}. Bump the version in its definition file.`,
+        );
+      }
+    }
+  });
+
+  return {
+    permissions: data.permissions.length,
+    roles: data.roles.length,
+    services: data.services.length,
+  };
+}

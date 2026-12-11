@@ -1,0 +1,87 @@
+import { describe, expect, it } from "vitest";
+
+import { classifyMailError } from "@/lib/mailer";
+import {
+  checkPayload,
+  InvalidPayloadError,
+  redactSensitive,
+  renderTemplate,
+  TEMPLATE_NAMES,
+  type TemplateName,
+} from "@/modules/notifications/templates";
+
+const urls = { base: "https://smegear.example" };
+const base = { name: "Amina Bello", reference: "SMG-COY-2612-7KQ4M9", serviceName: "CAC company registration", audience: "account" as const };
+
+const SAMPLES: Record<TemplateName, unknown> = {
+  "application.submitted": base,
+  "application.status_changed": { ...base, status: "UNDER_REVIEW" },
+  "application.action_required": { ...base, reason: "Please upload a clearer passport photograph." },
+  "application.approved": { ...base },
+  "application.rejected": { ...base, reason: "The proposed name is already registered." },
+  "application.created_by_staff": base,
+  "staff.new_submission": { reference: base.reference, serviceName: base.serviceName, channel: "partner" },
+  "privacy.deletion_requested": { name: base.name, reference: base.reference },
+  "privacy.deletion_completed": { name: base.name, reference: base.reference },
+  "privacy.deletion_declined": { name: base.name, reference: base.reference, reason: "Your application SMG-1 is still being processed." },
+};
+
+describe("notification templates", () => {
+  it.each(TEMPLATE_NAMES)("%s renders a branded HTML and plain-text email with the reference", (template) => {
+    const email = renderTemplate(template, SAMPLES[template], urls);
+    expect(email.subject).toContain(template === "application.created_by_staff" ? "CAC company registration" : base.reference);
+    expect(email.text).toContain(base.reference);
+    expect(email.html).toContain(base.reference);
+    expect(email.html).toContain("SME GEAR");
+    expect(email.html).toMatch(/^<!doctype html>/);
+    expect(email.text).not.toContain("<");
+  });
+
+  it("links account holders to their account, and gives partner applicants the reference and contact details", () => {
+    const account = renderTemplate("application.submitted", base, urls);
+    expect(account.html).toContain("https://smegear.example/account");
+    const guest = renderTemplate("application.submitted", { ...base, audience: "guest" }, urls);
+    expect(guest.html).not.toContain("/account");
+    expect(guest.text).toContain("Quote your reference");
+  });
+
+  it("escapes staff and applicant wording", () => {
+    const email = renderTemplate("application.action_required", { ...base, name: "<b>Amina</b>", reason: `<script>alert(1)</script> & "quotes"` }, urls);
+    expect(email.html).not.toContain("<script>");
+    expect(email.html).toContain("&lt;script&gt;");
+    expect(email.html).not.toContain("<b>Amina");
+  });
+
+  it("removes identity, bank and phone numbers from staff wording", () => {
+    expect(redactSensitive("NIN 12345678901 does not match")).toBe("NIN [number removed] does not match");
+    expect(redactSensitive("account 0123 456 789 at GTBank")).toBe("account [number removed] at GTBank");
+    expect(redactSensitive("call +234 803 123 4567")).toBe("call [number removed]");
+    expect(redactSensitive("upload 2 documents by 2026-12-20")).toBe("upload 2 documents by 2026-12-20");
+    const email = renderTemplate("application.action_required", { ...base, reason: "BVN 22233344455 is invalid" }, urls);
+    expect(email.html + email.text).not.toContain("22233344455");
+  });
+
+  it("refuses unknown templates and payloads with unexpected or missing fields", () => {
+    expect(() => renderTemplate("password.reset", base, urls)).toThrow(InvalidPayloadError);
+    expect(() => renderTemplate("application.submitted", { ...base, nin: "12345678901" }, urls)).toThrow(InvalidPayloadError);
+    expect(() => renderTemplate("application.submitted", { name: "A" }, urls)).toThrow(InvalidPayloadError);
+    expect(() => checkPayload("application.approved", { ...base, reference: "not a reference" })).toThrow(InvalidPayloadError);
+  });
+});
+
+describe("classifyMailError", () => {
+  it("keeps only codes, and treats 5xx rejections as permanent except login failures", () => {
+    expect(classifyMailError(Object.assign(new Error("550 5.1.1 <amina@example.com>: no such user"), { code: "EENVELOPE", responseCode: 550 }))).toEqual({
+      code: "EENVELOPE 550",
+      permanent: true,
+    });
+    expect(classifyMailError(Object.assign(new Error("Invalid login"), { code: "EAUTH", responseCode: 535 }))).toEqual({ code: "EAUTH 535", permanent: false });
+    expect(classifyMailError(Object.assign(new Error("try later"), { code: "EMESSAGE", responseCode: 421 }))).toEqual({ code: "EMESSAGE 421", permanent: false });
+    expect(classifyMailError(Object.assign(new Error("no recipients"), { code: "EENVELOPE" }))).toEqual({ code: "EENVELOPE", permanent: true });
+    expect(classifyMailError(Object.assign(new Error("timeout"), { code: "ETIMEDOUT" }))).toEqual({ code: "ETIMEDOUT", permanent: false });
+    expect(classifyMailError(Object.assign(new Error("greylisted"), { responseCode: 451 }))).toEqual({ code: "Error 451", permanent: false });
+    expect(classifyMailError("weird")).toEqual({ code: "Error", permanent: false });
+    // Nothing from the message text survives.
+    expect(JSON.stringify(classifyMailError(Object.assign(new Error("<amina@example.com>"), { code: "<amina@example.com>" })))).not.toContain("amina");
+  });
+});

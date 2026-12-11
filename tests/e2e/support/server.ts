@@ -1,0 +1,157 @@
+/**
+ * End-to-end test server: `tsx tests/e2e/support/server.ts` (started by playwright.config.ts).
+ *
+ * Starts, in one process:
+ * - PostgreSQL (PGlite, in memory) with every migration and the seed applied,
+ *   plus one staff account that exists only in this throwaway database;
+ * - an SMTP sink that captures every email, readable at http://127.0.0.1:<MAILBOX_PORT>/messages;
+ * - a stand-in for Cloudinary's upload API on http://127.0.0.1:<STORAGE_PORT>, keeping files in memory;
+ * - the production build (`next start`), configured to use all three.
+ * Nothing touches a real database, real file storage or sends a real email.
+ */
+import { spawn } from "node:child_process";
+import { createServer as createHttpServer } from "node:http";
+import path from "node:path";
+
+import { PGlite } from "@electric-sql/pglite";
+import { PrismaPg } from "@prisma/adapter-pg";
+import { simpleParser } from "mailparser";
+import { SMTPServer } from "smtp-server";
+
+import { PrismaClient } from "../../../src/generated/prisma/client";
+import { hashPassword } from "../../../src/lib/crypto/passwords";
+import { applySeed } from "../../../src/lib/db/seed";
+import { createMigratedDatabase, serveDatabase } from "../../support/pglite";
+
+import { E2E_ADMIN_PURPOSES, E2E_PORTS, E2E_PROJECTS, e2eAdmin } from "./constants";
+
+type Captured = { to: string; subject: string; text: string; receivedAt: string };
+const mailbox: Captured[] = [];
+
+async function startDatabase() {
+  const pglite: PGlite = await createMigratedDatabase();
+  const server = await serveDatabase(pglite, E2E_PORTS.database);
+  const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: server.url, max: 1 }) });
+  await applySeed(prisma);
+  const role = await prisma.adminRole.findUniqueOrThrow({ where: { key: "SUPER_ADMIN" } });
+  for (const project of E2E_PROJECTS) {
+    for (const purpose of E2E_ADMIN_PURPOSES) {
+      const admin = e2eAdmin(project, purpose);
+      await prisma.adminUser.create({
+        data: { email: admin.email, fullName: admin.fullName, roleId: role.id, passwordHash: await hashPassword(admin.password) },
+      });
+    }
+  }
+  await prisma.$disconnect();
+  return server.url;
+}
+
+function startSmtpSink() {
+  const smtp = new SMTPServer({
+    authOptional: true,
+    allowInsecureAuth: true,
+    disabledCommands: ["STARTTLS"],
+    logger: false,
+    onAuth(_auth, _session, callback) {
+      callback(null, { user: "e2e" });
+    },
+    onData(stream, session, callback) {
+      simpleParser(stream)
+        .then((mail) => {
+          for (const recipient of session.envelope.rcptTo) {
+            mailbox.push({
+              to: recipient.address.toLowerCase(),
+              subject: mail.subject ?? "",
+              text: mail.text ?? "",
+              receivedAt: new Date().toISOString(),
+            });
+          }
+          callback();
+        })
+        .catch((error: Error) => callback(error));
+    },
+  });
+  smtp.listen(E2E_PORTS.smtp, "127.0.0.1");
+
+  createHttpServer((req, res) => {
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify(req.url?.startsWith("/messages") ? mailbox : []));
+  }).listen(E2E_PORTS.mailbox, "127.0.0.1");
+}
+
+/**
+ * Cloudinary's SDK reads CLOUDINARY_URL when it loads; its `upload_prefix` points every
+ * upload, delete and signed download at this server instead of api.cloudinary.com, so the
+ * application code under test is unchanged. Only the three calls the app makes are served.
+ */
+function startStorageStub() {
+  const files = new Map<string, Buffer>();
+  createHttpServer((req, res) => {
+    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => {
+      const body = Buffer.concat(chunks);
+      const json = (status: number, value: unknown) => {
+        res.writeHead(status, { "content-type": "application/json" });
+        res.end(JSON.stringify(value));
+      };
+      const field = (name: string) => {
+        const text = body.toString("latin1");
+        const multipart = new RegExp(`name="${name}"\\r\\n\\r\\n([^\\r]*)`).exec(text);
+        return multipart?.[1] ?? new URLSearchParams(text).get(name) ?? url.searchParams.get(name);
+      };
+      if (req.method === "POST" && url.pathname.endsWith("/upload")) {
+        const publicId = field("public_id");
+        if (!publicId) return json(400, { error: { message: "public_id missing" } });
+        const start = body.indexOf("\r\n\r\n", body.indexOf('name="file"'));
+        const end = body.lastIndexOf("\r\n--");
+        files.set(publicId, start >= 0 && end > start ? body.subarray(start + 4, end) : Buffer.alloc(0));
+        return json(200, { public_id: publicId, version: 1 });
+      }
+      if (req.method === "POST" && url.pathname.endsWith("/destroy")) {
+        const publicId = field("public_id") ?? "";
+        return json(200, { result: files.delete(publicId) ? "ok" : "not found" });
+      }
+      if (req.method === "GET" && url.pathname.endsWith("/download")) {
+        const data = files.get(url.searchParams.get("public_id") ?? "");
+        if (!data) return json(404, { error: { message: "not found" } });
+        res.writeHead(200, { "content-type": "application/octet-stream", "content-disposition": "attachment" });
+        return res.end(data);
+      }
+      json(404, { error: { message: "unknown call" } });
+    });
+  }).listen(E2E_PORTS.storage, "127.0.0.1");
+}
+
+async function main() {
+  const databaseUrl = await startDatabase();
+  startSmtpSink();
+  startStorageStub();
+
+  const nextBin = path.resolve(__dirname, "../../../node_modules/next/dist/bin/next");
+  const app = spawn(process.execPath, [nextBin, "start", "--port", String(E2E_PORTS.app)], {
+    stdio: "inherit",
+    env: {
+      ...process.env,
+      DATABASE_URL: databaseUrl,
+      DATABASE_POOL_MAX: "1",
+      SMTP_HOST: "127.0.0.1",
+      SMTP_PORT: String(E2E_PORTS.smtp),
+      SMTP_SECURE: "false",
+      SMTP_USER: "e2e",
+      SMTP_PASS: "e2e",
+      MAIL_FROM: "no-reply@smegear.test",
+      CLOUDINARY_URL: `cloudinary://e2e:e2e@e2e?upload_prefix=http://127.0.0.1:${E2E_PORTS.storage}`,
+    },
+  });
+  const stop = () => app.kill();
+  process.on("SIGINT", stop);
+  process.on("SIGTERM", stop);
+  app.on("exit", (code) => process.exit(code ?? 0));
+}
+
+main().catch((error: unknown) => {
+  console.error("E2E server failed to start:", error);
+  process.exit(1);
+});

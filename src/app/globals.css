@@ -1,26 +1,204 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
+/*
+ * SME GEAR design tokens.
+ * Brand primary #1e2c87 (brand-700), accent #eb9a0a (accent-500).
+ * Contrast rules (WCAG AA, verified):
+ *   - white on brand-700: 11.9:1
+ *   - brand-700 on accent-500: 5.2:1 (accent buttons use navy text)
+ *   - accent-500 text on white fails (2.3:1): use accent-700 for text on light backgrounds.
+ */
+@theme {
+  --color-brand-50: #eef0fb;
+  --color-brand-100: #dde1f6;
+  --color-brand-200: #c3cbf0;
+  --color-brand-300: #8e9ce0;
+  --color-brand-400: #5f71cf;
+  --color-brand-500: #3a4eb8;
+  --color-brand-600: #2a3ca0;
+  --color-brand-700: #1e2c87;
+  --color-brand-800: #1a2570;
+  --color-brand-900: #161f5a;
+  --color-brand-950: #0e1438;
 
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
+  --color-accent-50: #fff8eb;
+  --color-accent-100: #feecc7;
+  --color-accent-200: #fdd78a;
+  --color-accent-300: #fbbf4d;
+  --color-accent-400: #f5a823;
+  --color-accent-500: #eb9a0a;
+  --color-accent-600: #c77a05;
+  --color-accent-700: #9e5a08;
+  --color-accent-800: #82470e;
+  --color-accent-900: #6c3b10;
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+  --color-primary: var(--color-brand-700);
+  --color-accent: var(--color-accent-500);
+
+  --font-sans: var(--font-jakarta), ui-sans-serif, system-ui, sans-serif;
+
+  --animate-fade-in: fade-in 200ms ease-out;
+  @keyframes fade-in {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    scroll-behavior: smooth;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+
+  body {
+    @apply bg-white font-sans text-slate-800 antialiased;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    @apply text-slate-900;
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  :focus-visible {
+    @apply outline-2 outline-offset-2 outline-brand-500;
+  }
+
+  /* Anchor targets clear the sticky header. */
+  [id] {
+    scroll-margin-top: 6rem;
+  }
+}
+
+/*
+ * GSAP motion (src/components/motion).
+ *
+ * Animated content starts hidden only when scripting is on and the visitor
+ * has not asked for reduced motion, so the server-rendered page never flashes
+ * before GSAP takes over. Each motion root sets [data-motion-ready] once its
+ * tweens own the initial state. If the script never runs, the failsafe
+ * animation reveals the content after 2.5s, so nothing stays hidden.
+ */
+@keyframes motion-failsafe {
+  to {
+    opacity: 1;
+  }
+}
+
+@media (scripting: enabled) and (prefers-reduced-motion: no-preference) {
+  [data-reveal]:not([data-motion-ready]),
+  [data-intro]:not([data-motion-ready])
+    :is([data-intro-heading], [data-intro-item], [data-intro-media], [data-intro-chip]) {
+    opacity: 0;
+    animation: motion-failsafe 0.4s ease-out 2.5s forwards;
+  }
+}
+
+/*
+ * Welcome loader (site-loader.tsx): only ever shown with scripting on and no
+ * reduced-motion preference. If the script never takes over, the failsafe
+ * fades it out after 4s so it can never trap the page.
+ */
+.site-loader {
+  display: none;
+}
+
+@keyframes loader-failsafe {
+  to {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+
+@media (scripting: enabled) and (prefers-reduced-motion: no-preference) {
+  .site-loader {
+    display: flex;
+    animation: loader-failsafe 0.5s ease-in 4s forwards;
+  }
+  .site-loader[data-motion-ready] {
+    animation: none;
+  }
+}
+
+/*
+ * Gradient headline. The heading carries the gradient itself; when GSAP splits
+ * it into words, intro.tsx gives each word the matching slice of the same
+ * gradient (a transformed child cannot use its parent's background-clip).
+ */
+.text-gradient-hero {
+  background-image: linear-gradient(
+    100deg,
+    #ffffff 0%,
+    #ffffff 22%,
+    var(--color-accent-300) 58%,
+    var(--color-accent-500) 100%
+  );
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+}
+
+/* Outlined display text for the horizontal band. */
+.text-outline {
+  color: transparent;
+  /* Brand navy keeps even the outline above 3:1 against white (large text). */
+  -webkit-text-stroke: 1.5px var(--color-brand-600);
+}
+
+/*
+ * Bento gallery (bento-gallery.tsx). `.bento--final` is the layout the scroll
+ * animation ends in: every track is one viewport, so the centre cell fills the
+ * screen and the rest sit beyond its edges. It is only applied while Flip
+ * measures it.
+ */
+.bento {
+  display: grid;
+  flex-shrink: 0;
+  gap: 0.75rem;
+  width: min(72rem, 92vw);
+  height: min(82svh, 46rem);
+  grid-template-columns: 1fr 1.6fr 1fr;
+  grid-template-rows: 1fr 1.35fr 1fr;
+  grid-template-areas:
+    "c0 c1 c2"
+    "c3 f c5"
+    "c6 c7 c8";
+}
+
+@media (min-width: 768px) {
+  .bento {
+    gap: 1rem;
+  }
+}
+
+.bento.bento--final {
+  gap: 0;
+  width: 300vw;
+  height: 300svh;
+  grid-template-columns: 100vw 100vw 100vw;
+  grid-template-rows: 100svh 100svh 100svh;
 }

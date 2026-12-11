@@ -1,0 +1,93 @@
+# Security checklist
+
+Each requirement from the brief, where it is implemented, and the test that proves it. "Ops" items are
+the deployer's responsibility; they are repeated in the [deployment guide](deployment.md).
+
+Status: ✅ implemented and tested · ⚙️ ops / deployment · ⚠️ accepted trade-off (explained)
+
+## 1. Transport, headers and browser policy
+
+| Requirement | Status | Implementation | Proof |
+| --- | --- | --- | --- |
+| Secure HTTP headers | ✅ | `src/config/security-headers.ts`, applied to every path from `next.config.ts`: HSTS (2 years, subdomains), `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy` (camera, microphone, geolocation, payment… off), COOP and CORP `same-origin`. `poweredByHeader: false`. | `tests/unit/config/security-headers.test.ts`, `tests/e2e/security.spec.ts` |
+| Content Security Policy | ✅ ⚠️ | Pages: everything `'self'`, `object-src 'none'`, `frame-ancestors 'none'`, `frame-src 'none'`, `form-action 'self'`, `base-uri 'self'`, no remote hosts. API responses: `default-src 'none'`. Swagger UI: no inline scripts at all. **Trade-off:** pages allow `'unsafe-inline'` scripts and styles. The app uses Cache Components (partial prerendering): the static shell is built once and contains React's inline streaming scripts, so a per-request nonce is impossible (the Next.js docs state nonces are incompatible with PPR). XSS defence therefore rests on React's output encoding, and **no component renders untrusted HTML** (`dangerouslySetInnerHTML` is not used anywhere). `'unsafe-eval'` is development-only. | E2E: no CSP violation on public, customer, staff and API-doc pages (every `expectAccessible` call also asserts zero violations) |
+| No eval in the browser | ✅ | Zod's JIT probe for `new Function` is disabled in the browser (`src/lib/zod.ts`, `jitless`); ESLint forbids importing `zod` directly so the setting always applies first. | E2E CSP watcher |
+| HTTPS only | ⚙️ | Terminate TLS at the host; HSTS is sent on every response. Cookies are `Secure` when `APP_BASE_URL` is https. | — |
+
+## 2. Authentication and sessions
+
+| Requirement | Status | Implementation | Proof |
+| --- | --- | --- | --- |
+| Separate customer and staff auth | ✅ | Two Auth.js instances, separate cookies (`smegear.customer.*`, `smegear.admin.*`) and session tables. | `tests/integration/auth/customer-auth.test.ts`, `admin-auth.test.ts` |
+| Mandatory staff OTP | ✅ | Password, then a 6-digit emailed code: 10-minute expiry, 5 attempts, 60 s resend cooldown, cancelled if undeliverable. | `tests/integration/auth/admin-auth.test.ts`, `tests/e2e/auth.spec.ts` |
+| Password storage | ✅ | Argon2id, rehash on login when parameters change. Minimum 10 characters, common-pattern checks. | `tests/unit/lib/crypto.test.ts` |
+| Brute-force protection | ✅ | Per-IP and per-account limits on customer login, staff login and OTP; account lockout after repeated failures. | `tests/integration/auth/*-auth.test.ts` |
+| Secure cookies | ✅ | `HttpOnly`, `SameSite=Lax` (staff challenge cookie `Strict`), `Secure` over https, `__Secure-`/`__Host-` prefix over https. | `tests/unit/lib/auth-helpers.test.ts` |
+| Session revocation | ✅ | Server-side session rows checked on every request; "sign out everywhere"; staff managers can revoke a colleague's sessions; deactivation and password changes revoke all sessions. | `tests/integration/api/staff-management.test.ts` |
+| No default credentials | ✅ | The seed creates no accounts; the first staff account comes from `npm run admin:create`; later staff set their own password through a one-time link (48 h, hashed at rest). | `tests/e2e/staff-portal.spec.ts` |
+
+## 3. Authorization
+
+| Requirement | Status | Implementation | Proof |
+| --- | --- | --- | --- |
+| Authorization on every resource | ✅ | `defineRoute` resolves the actor and checks permission (staff) or scope (API keys) before any handler code; ownership is enforced in every query (`ownedApplications`). Pages check again on the server. | `tests/integration/api/permission-matrix.test.ts` (every role × every staff endpoint) |
+| Least privilege, no escalation | ✅ | Role permissions plus overrides (deny wins). Nobody can grant what they do not hold, change their own access, or remove the last staff manager. | staff-management tests |
+| API keys never grant staff access | ✅ | A key on any `/admin` endpoint gets `403 API_KEY_NOT_ALLOWED`. Keys only in the `Authorization` header; a key in the URL is refused. | permission matrix, API-key tests |
+| Customers cannot change submitted data | ✅ | `PATCH`/`DELETE /registrations/{id}` are staff-only; customers can only correct through a correction request. | registration API tests |
+
+## 4. Input, output and request handling
+
+| Requirement | Status | Implementation | Proof |
+| --- | --- | --- | --- |
+| CSRF protection | ✅ | Cookie-authenticated writes must carry our own `Origin`; server actions are protected by Next.js's own origin check. | `tests/integration/api/*` (cross-site requests refused) |
+| XSS prevention | ✅ | React output encoding; no `dangerouslySetInnerHTML`; email templates escape every value; CSP as above. | template escaping tests |
+| SQL injection | ✅ | Prisma query API only; the few raw queries (health check, rate-limit upsert, an advisory lock) use tagged templates, which Prisma parameterises; no `*Unsafe` raw APIs are used. | code review; no string-built SQL |
+| Validation never trusts the client | ✅ | Every body, query and path parameter is parsed with Zod on the server; registration answers are re-validated against the service definition at every save, submit, resubmit and staff amendment. | engine and API tests |
+| Request size limits | ✅ | JSON bodies are counted while streaming (512 KB); uploads have a per-file limit plus multipart overhead; `413` before buffering. | `tests/unit/lib/http-body.test.ts`, `api-body.test.ts`, upload tests |
+| Upload safety | ✅ | File type detected from content (magic bytes), not the name or header; private Cloudinary delivery; downloads through short-lived signed links after an ownership check. | upload tests |
+| Secure error handling | ✅ | Unexpected errors return a generic `500` with a request id; only the error class is logged; no stack traces to clients. | route tests |
+
+## 5. Rate limiting
+
+| Limit | Value | Where |
+| --- | --- | --- |
+| Customer login | 20 / 15 min per IP, 10 / 15 min per account | `RATE_LIMITS` in `src/lib/rate-limit` |
+| Staff login / OTP | 10 / 15 min per IP, 5 / 15 min per account; OTP 20 / 15 min per IP | same |
+| Registration, password reset, email resend, contact form | per IP or per account, hourly | same |
+| Uploads, document links | 60 and 300 per hour per actor | same |
+| **Any API write by a signed-in customer or staff member** | **120 per minute per person** (`429`, `Retry-After`, `RateLimit-Remaining`) | `defineRoute` |
+| Data export | 5 per hour per customer | `/me/data-export` |
+| API keys | per key per minute (default 60, configurable) | API-key authentication |
+
+All limits are stored in Postgres (one atomic upsert), so they hold across server instances.
+Proof: `tests/integration/api/hardening.test.ts`, `tests/integration/auth/*-auth.test.ts`.
+
+## 6. Sensitive data and privacy (NDPA)
+
+| Requirement | Status | Implementation | Proof |
+| --- | --- | --- | --- |
+| Field encryption | ✅ | AES-256-GCM envelopes bound to table, column and row; keys only in environment secrets; blind indexes (HMAC) for lookups. | `tests/integration/db/*`, `tests/unit/lib/crypto.test.ts` |
+| Masking and reveal | ✅ | NIN, BVN, ID and account numbers, TIN and dates of birth are masked to the last 4 characters in API responses and staff views. Full values only: (1) on request, for staff holding `registrations.reveal_sensitive` (Super admin, Admin and Registration officer by default; adjustable per person), through `POST /api/v1/admin/registrations/{id}/reveal`, which is rate-limited (60 per hour), never cached, hidden again after 10 minutes on screen, and audited as `registration.sensitive_revealed` with field paths only; (2) in the staff amendment form, which needs the same permission (audited as `registration.answers_opened`); (3) in the customer's own data export. | `tests/integration/api/staff-workspace.test.ts` (reveal tests), DTO tests |
+| No sensitive data in email | ✅ | Payloads hold first name, reference and service only; staff wording has digit runs of 10+ removed. | notification template tests |
+| No sensitive data in logs | ✅ | Structured JSON logs (`src/lib/log.ts`) accept flat fields only and redact any field named like personal or secret data; audit metadata is redacted when written; IPs are stored as keyed hashes. | `tests/unit/config/security-headers.test.ts` (log redaction) |
+| Consent capture | ✅ | A `ConsentRecord` with the policy version for every application and account; shown to the customer on their privacy page. | registration tests |
+| Right of access | ✅ | `/account/privacy` → `GET /me/data-export`: account, consents, applications with answers, customer-facing history and notices (staff notes excluded). Audited. | `tests/integration/api/privacy.test.ts`, `tests/e2e/security.spec.ts` |
+| Right to deletion | ✅ | The customer asks from `/account/privacy`; staff with `privacy.manage` complete or decline it on `/admin/privacy` within 30 days. Completion anonymises the account, erases drafts and queues their files for deletion, deletes sessions, tokens and notices, keeps closed applications for the legal retention period, and emails the customer. Refused while an application is in progress. Audited. | same |
+| Retention and minimisation | ✅ ⚙️ | Daily `/api/cron/purge-expired`: expired or revoked sessions and used tokens after 30 days, expired idempotency records, idle rate-limit counters. Sent emails after 30 days, failed after 90. Encrypted answer snapshots erased at the final decision. Staged files never attached are deleted. **Not yet automated:** anonymising finished applications after the legal retention period, which is still to be confirmed. | `tests/integration/api/hardening.test.ts`, outbox and upload tests |
+| Backups and database access | ⚙️ | Encrypted backups, restricted network access, separate credentials per environment; rotate `ENCRYPTION_KEY` with the key-id envelope (old keys stay readable), then re-encrypt with `npm run crypto:rotate`. See [deployment.md](deployment.md) §8 and §11. | `tests/integration/maintenance/key-rotation.test.ts` |
+
+## 7. Audit and monitoring
+
+| Requirement | Status | Implementation |
+| --- | --- | --- |
+| Audit logging | ✅ | Every sensitive action (sign-ins, status changes, amendments, exports, document reviews, staff and key management, privacy requests) writes an `AuditLog` row; a database trigger rejects updates and deletes. Staff read it at `/admin/audit`. |
+| Health check | ✅ | `GET /api/v1/health` (database reachability). |
+| Structured logs | ✅ | One JSON object per line with `level`, `event` and fields such as `requestId`. |
+| Request timeouts | ✅ | Database: connect 10 s (driver), interactive transactions per Prisma's timeout, `statement_timeout` set on the production role (README). SMTP: connect 10 s, socket 20 s. Cloudinary: 60 s. |
+| Alerting | ⚙️ | Forward logs to the host's log platform; alert on `level=error`, on `outbox.attempt_failed` with `gaveUp=true`, and on health-check failures. |
+
+## 8. Accessibility (part of hardening)
+
+Every customer and staff page tested end to end is checked with axe (WCAG 2.1 AA) on desktop and mobile
+viewports; pages never scroll sideways on a phone (tables scroll in their own box). Motion respects
+`prefers-reduced-motion`.

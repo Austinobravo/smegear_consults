@@ -1,0 +1,8 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "regions": ["fra1"],
+  "crons": [
+    { "path": "/api/cron/purge-expired", "schedule": "30 2 * * *" },
+    { "path": "/api/cron/cleanup-uploads", "schedule": "0 3 * * *" }
+  ]
+}

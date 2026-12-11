@@ -1,7 +1,12 @@
 import type { NextConfig } from "next";
 
+import { securityHeaders } from "./src/config/security-headers";
+
 const nextConfig: NextConfig = {
-  /* config options here */
+  poweredByHeader: false,
+  async headers() {
+    return securityHeaders({ development: process.env.NODE_ENV === "development" });
+  },
   experimental: {
     agentFeedback: true,
   },

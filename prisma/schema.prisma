@@ -1,0 +1,1056 @@
+// SME GEAR database schema. Reference: docs/database.md.
+//
+// Conventions
+// - Primary keys are UUIDv7: time-ordered for index locality, and not guessable.
+// - Columns commented "encrypted" hold AES-256-GCM envelopes from src/lib/crypto/encryption.ts.
+//   Columns ending in "Index" are HMAC-SHA256 blind indexes from src/lib/crypto/blind-index.ts.
+// - CHECK constraints, partial unique indexes and append-only triggers that Prisma cannot express
+//   are appended as raw SQL to the migration and asserted by tests/unit/db/migration.test.ts.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ─── Enums ──────────────────────────────────────────────────────────────────
+
+enum ApplicationStatus {
+  DRAFT
+  SUBMITTED
+  UNDER_REVIEW
+  ACTION_REQUIRED
+  RESUBMITTED
+  APPROVED
+  REJECTED
+  COMPLETED
+  CANCELLED
+}
+
+enum VerificationPurpose {
+  EMAIL_VERIFICATION
+  PASSWORD_RESET
+}
+
+enum PermissionEffect {
+  GRANT
+  DENY
+}
+
+enum ApiScope {
+  SERVICES_READ
+  REGISTRATIONS_READ
+  REGISTRATIONS_WRITE
+  UPLOADS_WRITE
+}
+
+enum AddressKind {
+  BUSINESS
+  OFFICE
+  COMPANY
+  FACTORY
+  RESIDENTIAL
+  CONTACT
+}
+
+enum Gender {
+  MALE
+  FEMALE
+}
+
+/// Roles carried directly on a person because they need no extra attributes.
+enum PartyRole {
+  PROPRIETOR
+  SIGNATORY
+}
+
+enum TrusteeRole {
+  CHAIRMAN
+  SECRETARY
+  MEMBER
+}
+
+enum UploadResourceType {
+  IMAGE
+  RAW
+}
+
+enum UploadStatus {
+  STAGED
+  ATTACHED
+  DELETED
+  FAILED
+}
+
+enum DocumentReviewStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+}
+
+enum CorrectionStatus {
+  OPEN
+  RESOLVED
+  CANCELLED
+}
+
+enum CorrectionItemKind {
+  FIELD
+  DOCUMENT
+}
+
+enum ActorType {
+  USER
+  ADMIN
+  API_CLIENT
+  SYSTEM
+}
+
+enum EmailStatus {
+  PENDING
+  SENDING
+  SENT
+  FAILED
+  DEAD
+}
+
+enum IdempotencyState {
+  IN_PROGRESS
+  COMPLETED
+}
+
+enum IdempotencyScope {
+  USER
+  ADMIN
+  API_CLIENT
+}
+
+enum DataSubjectRequestType {
+  ACCESS
+  RECTIFICATION
+  DELETION
+}
+
+enum DataSubjectRequestStatus {
+  OPEN
+  IN_PROGRESS
+  COMPLETED
+  REJECTED
+}
+
+// ─── Customers ──────────────────────────────────────────────────────────────
+
+model User {
+  id               String    @id @default(uuid(7))
+  /// Stored lower-cased (CHECK constraint).
+  email            String    @unique
+  passwordHash     String
+  fullName         String
+  phone            String?
+  emailVerifiedAt  DateTime?
+  failedLoginCount Int       @default(0)
+  lockedUntil      DateTime?
+  lastLoginAt      DateTime?
+  deletedAt        DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  sessions           UserSession[]
+  verificationTokens VerificationToken[]
+  applications       RegistrationApplication[]
+  notifications      Notification[]
+  consents           ConsentRecord[]
+  uploads            Upload[]
+  statusChanges      RegistrationStatusHistory[]
+  dataRequests       DataSubjectRequest[]
+
+  @@map("users")
+}
+
+model UserSession {
+  id         String    @id @default(uuid(7))
+  userId     String
+  expiresAt  DateTime
+  lastSeenAt DateTime  @default(now())
+  revokedAt  DateTime?
+  ipHash     String?
+  userAgent  String?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+  @@map("user_sessions")
+}
+
+model VerificationToken {
+  id         String              @id @default(uuid(7))
+  userId     String
+  purpose    VerificationPurpose
+  /// HMAC of the token; the token itself is only ever emailed.
+  tokenHash  String              @unique
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime            @default(now())
+  updatedAt  DateTime            @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, purpose, createdAt])
+  @@map("verification_tokens")
+}
+
+// ─── Staff and RBAC ─────────────────────────────────────────────────────────
+
+model AdminUser {
+  id               String    @id @default(uuid(7))
+  /// Stored lower-cased (CHECK constraint).
+  email            String    @unique
+  passwordHash     String
+  fullName         String
+  roleId           String
+  isActive         Boolean   @default(true)
+  failedLoginCount Int       @default(0)
+  lockedUntil      DateTime?
+  lastLoginAt      DateTime?
+  createdById      String?
+  deletedAt        DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  role      AdminRole   @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  createdBy AdminUser?  @relation("AdminCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  created   AdminUser[] @relation("AdminCreatedBy")
+
+  permissionOverrides AdminPermissionOverride[]
+  sessions            AdminSession[]              @relation("AdminSessionOwner")
+  revokedSessions     AdminSession[]              @relation("AdminSessionRevokedBy")
+  loginChallenges     AdminLoginChallenge[]
+  passwordTokens      AdminPasswordToken[]
+  apiClientsCreated   ApiClient[]
+  apiKeysCreated      ApiKey[]                    @relation("ApiKeyCreatedBy")
+  apiKeysRevoked      ApiKey[]                    @relation("ApiKeyRevokedBy")
+  applicationsCreated RegistrationApplication[]
+  uploads             Upload[]
+  documentsReviewed   RegistrationDocument[]
+  statusChanges       RegistrationStatusHistory[]
+  correctionRequests  CorrectionRequest[]
+  notes               ApplicationNote[]
+  dataRequestsHandled DataSubjectRequest[]
+
+  @@index([roleId])
+  @@map("admin_users")
+}
+
+model AdminRole {
+  id          String   @id @default(uuid(7))
+  /// SUPER_ADMIN | ADMIN | REGISTRATION_OFFICER | REVIEWER | SUPPORT (see src/lib/rbac/permissions.ts).
+  key         String   @unique
+  name        String
+  description String
+  /// System roles are seeded and cannot be deleted.
+  isSystem    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  admins      AdminUser[]
+  permissions AdminRolePermission[]
+
+  @@map("admin_roles")
+}
+
+model AdminPermission {
+  id          String   @id @default(uuid(7))
+  key         String   @unique
+  description String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  roles     AdminRolePermission[]
+  overrides AdminPermissionOverride[]
+
+  @@map("admin_permissions")
+}
+
+model AdminRolePermission {
+  roleId       String
+  permissionId String
+  createdAt    DateTime @default(now())
+
+  role       AdminRole       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission AdminPermission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@index([permissionId])
+  @@map("admin_role_permissions")
+}
+
+model AdminPermissionOverride {
+  id           String           @id @default(uuid(7))
+  adminUserId  String
+  permissionId String
+  effect       PermissionEffect
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  adminUser  AdminUser       @relation(fields: [adminUserId], references: [id], onDelete: Cascade)
+  permission AdminPermission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@unique([adminUserId, permissionId])
+  @@map("admin_permission_overrides")
+}
+
+model AdminSession {
+  id          String    @id @default(uuid(7))
+  adminUserId String
+  /// At most 8 hours after creation.
+  expiresAt   DateTime
+  lastSeenAt  DateTime  @default(now())
+  revokedAt   DateTime?
+  revokedById String?
+  ipHash      String?
+  userAgent   String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  adminUser AdminUser  @relation("AdminSessionOwner", fields: [adminUserId], references: [id], onDelete: Cascade)
+  revokedBy AdminUser? @relation("AdminSessionRevokedBy", fields: [revokedById], references: [id], onDelete: SetNull)
+
+  @@index([adminUserId, revokedAt])
+  @@index([expiresAt])
+  @@map("admin_sessions")
+}
+
+/// Email OTP step of admin login. Only the HMAC of the code is stored.
+model AdminLoginChallenge {
+  id          String    @id @default(uuid(7))
+  adminUserId String
+  codeHash    String
+  expiresAt   DateTime
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(5)
+  lastSentAt  DateTime  @default(now())
+  sendCount   Int       @default(1)
+  consumedAt  DateTime?
+  ipHash      String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  adminUser AdminUser @relation(fields: [adminUserId], references: [id], onDelete: Cascade)
+
+  @@index([adminUserId, createdAt])
+  @@map("admin_login_challenges")
+}
+
+/// One-time link for a staff member to set their password: sent when an account is
+/// created, and again on request. Only the HMAC of the token is stored.
+model AdminPasswordToken {
+  id          String    @id @default(uuid(7))
+  adminUserId String
+  tokenHash   String    @unique
+  expiresAt   DateTime
+  consumedAt  DateTime?
+  createdAt   DateTime  @default(now())
+
+  adminUser AdminUser @relation(fields: [adminUserId], references: [id], onDelete: Cascade)
+
+  @@index([adminUserId, createdAt])
+  @@map("admin_password_tokens")
+}
+
+// ─── API clients ────────────────────────────────────────────────────────────
+
+model ApiClient {
+  id           String    @id @default(uuid(7))
+  name         String
+  contactEmail String
+  isActive     Boolean   @default(true)
+  createdById  String?
+  deletedAt    DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  createdBy     AdminUser?                  @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  keys          ApiKey[]
+  applications  RegistrationApplication[]
+  uploads       Upload[]
+  statusChanges RegistrationStatusHistory[]
+
+  @@map("api_clients")
+}
+
+/// Keys look like smg_live_<prefix>_<secret>. Only the prefix and an HMAC of the secret are stored.
+model ApiKey {
+  id                 String     @id @default(uuid(7))
+  apiClientId        String
+  name               String
+  prefix             String     @unique
+  secretHash         String
+  scopes             ApiScope[]
+  ipAllowlist        String[]
+  expiresAt          DateTime?
+  revokedAt          DateTime?
+  revokedById        String?
+  lastUsedAt         DateTime?
+  lastUsedIpHash     String?
+  usageCount         BigInt     @default(0)
+  rateLimitPerMinute Int        @default(60)
+  createdById        String?
+  createdAt          DateTime   @default(now())
+  updatedAt          DateTime   @updatedAt
+
+  apiClient ApiClient  @relation(fields: [apiClientId], references: [id], onDelete: Cascade)
+  revokedBy AdminUser? @relation("ApiKeyRevokedBy", fields: [revokedById], references: [id], onDelete: SetNull)
+  createdBy AdminUser? @relation("ApiKeyCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([apiClientId])
+  @@map("api_keys")
+}
+
+// ─── Service catalogue ──────────────────────────────────────────────────────
+
+model RegistrationService {
+  id             String   @id @default(uuid(7))
+  /// Matches SERVICE_SLUGS in src/registration-engine/catalogue.ts.
+  slug           String   @unique
+  /// Three letters, used in application references.
+  code           String   @unique @db.Char(3)
+  name           String
+  summary        String
+  description    String
+  isActive       Boolean  @default(true)
+  displayOrder   Int      @default(0)
+  currentVersion Int      @default(1)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  versions     ServiceDefinitionVersion[]
+  applications RegistrationApplication[]
+
+  @@map("registration_services")
+}
+
+/// Immutable snapshot of a service definition (an UPDATE trigger rejects changes).
+model ServiceDefinitionVersion {
+  id         String   @id @default(uuid(7))
+  serviceId  String
+  version    Int
+  definition Json
+  createdAt  DateTime @default(now())
+
+  service      RegistrationService       @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  applications RegistrationApplication[]
+
+  @@unique([serviceId, version])
+  @@map("service_definition_versions")
+}
+
+// ─── Applications ───────────────────────────────────────────────────────────
+
+model RegistrationApplication {
+  id                  String            @id @default(uuid(7))
+  /// e.g. SMG-COY-2612-7KQ4M9
+  reference           String            @unique
+  serviceId           String
+  definitionVersionId String
+  status              ApplicationStatus @default(DRAFT)
+  /// Optimistic concurrency: every update must match and increment it.
+  version             Int               @default(0)
+
+  applicantUserId   String?
+  apiClientId       String?
+  externalReference String?
+  createdByAdminId  String?
+  onBehalfOfName    String?
+  onBehalfOfEmail   String?
+
+  /// encrypted JSON of the in-progress form (or of corrections in progress); cleared at submission
+  draftData    String?
+  draftSavedAt DateTime?
+  /// encrypted JSON of the answers last submitted, the starting point for corrections;
+  /// cleared once a decision makes corrections impossible (approved, rejected, completed, cancelled)
+  submittedData String?
+
+  submittedAt DateTime?
+  decidedAt   DateTime?
+  completedAt DateTime?
+  deletedAt   DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  service           RegistrationService      @relation(fields: [serviceId], references: [id], onDelete: Restrict)
+  definitionVersion ServiceDefinitionVersion @relation(fields: [definitionVersionId], references: [id], onDelete: Restrict)
+  applicant         User?                    @relation(fields: [applicantUserId], references: [id], onDelete: Restrict)
+  apiClient         ApiClient?               @relation(fields: [apiClientId], references: [id], onDelete: Restrict)
+  createdByAdmin    AdminUser?               @relation(fields: [createdByAdminId], references: [id], onDelete: SetNull)
+
+  guestApplicant     GuestApplicant?
+  businessDetail     BusinessDetail?
+  bankAccount        BankAccount?
+  addresses          Address[]
+  persons            Person[]
+  trustees           Trustee[]
+  products           Product[]
+  responses          RegistrationResponse[]
+  documents          RegistrationDocument[]
+  statusHistory      RegistrationStatusHistory[]
+  correctionRequests CorrectionRequest[]
+  notes              ApplicationNote[]
+  consents           ConsentRecord[]
+  notifications      Notification[]
+  idempotencyRecords IdempotencyRecord[]
+  uploads            Upload[]
+
+  @@unique([apiClientId, externalReference])
+  @@index([applicantUserId, createdAt])
+  @@index([apiClientId, createdAt])
+  @@index([status, createdAt])
+  @@index([serviceId, status])
+  /// Default staff list order and the dashboard's submissions-per-day count.
+  @@index([createdAt])
+  @@index([submittedAt])
+  /// Staff drafts belong to their creator until submitted.
+  @@index([createdByAdminId])
+  @@map("registration_applications")
+}
+
+/// Contact for applications made by API clients or staff without a customer account.
+model GuestApplicant {
+  id            String   @id @default(uuid(7))
+  applicationId String   @unique
+  fullName      String
+  email         String
+  phone         String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  application RegistrationApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@map("guest_applicants")
+}
+
+model BusinessDetail {
+  id               String   @id @default(uuid(7))
+  applicationId    String   @unique
+  organizationName String?
+  rcNumber         String?
+  /// encrypted
+  tin              String?
+  natureOfBusiness String?
+  objectives       String?
+  functionalEmail  String?
+  trademarkName    String?
+  companyPhone     String?
+  companyEmail     String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  application   RegistrationApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  proposedNames ProposedName[]
+
+  @@map("business_details")
+}
+
+model ProposedName {
+  id               String   @id @default(uuid(7))
+  businessDetailId String
+  /// 1 is the first choice (CHECK rank >= 1).
+  rank             Int
+  name             String
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  businessDetail BusinessDetail @relation(fields: [businessDetailId], references: [id], onDelete: Cascade)
+
+  @@unique([businessDetailId, rank])
+  @@map("proposed_names")
+}
+
+model BankAccount {
+  id                 String   @id @default(uuid(7))
+  applicationId      String   @unique
+  bankName           String
+  accountName        String
+  /// encrypted
+  accountNumber      String
+  /// Shown to staff and customers instead of the full number.
+  accountNumberLast4 String   @db.Char(4)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  application RegistrationApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@map("bank_accounts")
+}
+
+model Address {
+  id            String      @id @default(uuid(7))
+  applicationId String
+  kind          AddressKind
+  houseNumber   String?
+  streetName    String?
+  city          String?
+  lga           String?
+  state         String?
+  country       String      @default("NG") @db.Char(2)
+  /// For services that capture the address as a single line.
+  freeform      String?
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  application RegistrationApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  residents   Person[]
+  factories   Product[]
+
+  @@index([applicationId, kind])
+  @@map("addresses")
+}
+
+/// A natural person named in an application. Role tables (Trustee, Director, ...) hang off it.
+model Person {
+  id                   String     @id @default(uuid(7))
+  applicationId        String
+  /// Order in the form.
+  position             Int        @default(0)
+  partyRole            PartyRole?
+  surname              String?
+  firstName            String?
+  otherName            String?
+  /// For services that capture one name field.
+  fullName             String?
+  gender               Gender?
+  nationality          String?
+  /// encrypted ISO date
+  dateOfBirth          String?
+  /// encrypted
+  nin                  String?
+  ninIndex             String?
+  /// encrypted
+  bvn                  String?
+  bvnIndex             String?
+  /// encrypted
+  idNumber             String?
+  phone                String?
+  email                String?
+  residentialAddressId String?
+  createdAt            DateTime   @default(now())
+  updatedAt            DateTime   @updatedAt
+
+  application        RegistrationApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  residentialAddress Address?                @relation(fields: [residentialAddressId], references: [id], onDelete: SetNull)
+
+  trustee     Trustee?
+  director    Director?
+  shareholder Shareholder?
+  witness     Witness?
+  documents   RegistrationDocument[]
+
+  /// Target of Trustee's composite foreign key, which keeps a trustee in its person's application.
+  @@unique([id, applicationId])
+  @@unique([applicationId, ninIndex])
+  @@index([applicationId, position])
+  @@index([bvnIndex])
+  @@map("persons")
+}
+
+/// applicationId is denormalised so a partial unique index can allow one chairman and one secretary per application.
+model Trustee {
+  id            String      @id @default(uuid(7))
+  personId      String      @unique
+  applicationId String
+  role          TrusteeRole
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  person      Person                  @relation(fields: [personId, applicationId], references: [id, applicationId], onDelete: Cascade)
+  application RegistrationApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@unique([personId, applicationId])
+  @@index([applicationId])
+  @@map("trustees")
+}
+
+model Director {
+  id        String   @id @default(uuid(7))
+  personId  String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  person Person @relation(fields: [personId], references: [id], onDelete: Cascade)
+
+  @@map("directors")
+}
+
+model Shareholder {
+  id             String   @id @default(uuid(7))
+  personId       String   @unique
+  /// CHECK sharesAllotted > 0
+  sharesAllotted Int
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  person Person @relation(fields: [personId], references: [id], onDelete: Cascade)
+
+  @@map("shareholders")
+}
+
+model Witness {
+  id        String   @id @default(uuid(7))
+  personId  String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  person Person @relation(fields: [personId], references: [id], onDelete: Cascade)
+
+  @@map("witnesses")
+}
+
+/// NAFDAC product. CHECK bestBeforeDate > manufacturingDate.
+model Product {
+  id                String    @id @default(uuid(7))
+  applicationId     String
+  position          Int       @default(0)
+  name              String
+  manufacturerName  String?
+  factoryAddressId  String?
+  netContent        String?
+  batchNumber       String?
+  directionsForUse  String?
+  manufacturingDate DateTime? @db.Date
+  bestBeforeDate    DateTime? @db.Date
+  /// Optional for first-time registration.
+  nafdacNumber      String?
+  storageConditions String?
+  wasteDisposalInfo String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  application    RegistrationApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  factoryAddress Address?                @relation(fields: [factoryAddressId], references: [id], onDelete: SetNull)
+  ingredients    ProductIngredient[]
+  documents      RegistrationDocument[]
+
+  @@index([applicationId, position])
+  @@map("products")
+}
+
+model ProductIngredient {
+  id         String   @id @default(uuid(7))
+  productId  String
+  /// Descending order of proportion.
+  position   Int
+  name       String
+  /// Percentage, 0–100 (CHECK).
+  proportion Decimal? @db.Decimal(6, 3)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@unique([productId, position])
+  @@map("product_ingredients")
+}
+
+/// Service-specific scalar answers with no relational home. Allowed keys are listed per service definition.
+model RegistrationResponse {
+  id            String   @id @default(uuid(7))
+  applicationId String
+  fieldKey      String
+  value         String
+  isEncrypted   Boolean  @default(false)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  application RegistrationApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@unique([applicationId, fieldKey])
+  @@map("registration_responses")
+}
+
+// ─── Documents ──────────────────────────────────────────────────────────────
+
+/// A file in Cloudinary, stored with authenticated (private) delivery. Exactly one owner (CHECK).
+model Upload {
+  id                 String             @id @default(uuid(7))
+  cloudinaryPublicId String             @unique
+  resourceType       UploadResourceType
+  deliveryType       String             @default("authenticated")
+  format             String
+  bytes              Int
+  sha256             String             @db.Char(64)
+  detectedMime       String
+  originalFilename   String
+  status             UploadStatus       @default(STAGED)
+  ownerUserId        String?
+  ownerAdminId       String?
+  ownerApiClientId   String?
+  /// The draft the file was uploaded for. When set, the file can only be attached to that application.
+  applicationId      String?
+  /// Document type from the service definition (e.g. nin_slip); the file can only be attached as this type.
+  documentType       String?
+  /// Staged uploads not attached by then are deleted by the cleanup job.
+  expiresAt          DateTime?
+  deletedAt          DateTime?
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  ownerUser      User?                    @relation(fields: [ownerUserId], references: [id], onDelete: SetNull)
+  ownerAdmin     AdminUser?               @relation(fields: [ownerAdminId], references: [id], onDelete: SetNull)
+  ownerApiClient ApiClient?               @relation(fields: [ownerApiClientId], references: [id], onDelete: SetNull)
+  application    RegistrationApplication? @relation(fields: [applicationId], references: [id], onDelete: SetNull)
+  document       RegistrationDocument?
+
+  @@index([status, expiresAt])
+  @@index([ownerUserId])
+  @@index([applicationId])
+  @@map("uploads")
+}
+
+model RegistrationDocument {
+  id             String               @id @default(uuid(7))
+  applicationId  String
+  /// Key from the service definition, e.g. cac_certificate or trustee_passport.
+  documentType   String
+  personId       String?
+  productId      String?
+  uploadId       String               @unique
+  reviewStatus   DocumentReviewStatus @default(PENDING)
+  reviewNote     String?
+  reviewedById   String?
+  reviewedAt     DateTime?
+  /// Set when a correction replaces this document; the history is kept.
+  supersededById String?              @unique
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+
+  application  RegistrationApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  person       Person?                 @relation(fields: [personId], references: [id], onDelete: SetNull)
+  product      Product?                @relation(fields: [productId], references: [id], onDelete: SetNull)
+  upload       Upload                  @relation(fields: [uploadId], references: [id], onDelete: Restrict)
+  reviewedBy   AdminUser?              @relation(fields: [reviewedById], references: [id], onDelete: SetNull)
+  supersededBy RegistrationDocument?   @relation("DocumentSupersession", fields: [supersededById], references: [id], onDelete: SetNull)
+  supersedes   RegistrationDocument?   @relation("DocumentSupersession")
+
+  @@index([applicationId, documentType])
+  @@map("registration_documents")
+}
+
+// ─── Workflow ───────────────────────────────────────────────────────────────
+
+/// At most one actor column is set (CHECK); none means a system transition.
+model RegistrationStatusHistory {
+  id                   String             @id @default(uuid(7))
+  applicationId        String
+  fromStatus           ApplicationStatus?
+  toStatus             ApplicationStatus
+  changedByUserId      String?
+  changedByAdminId     String?
+  changedByApiClientId String?
+  /// Shown to the customer.
+  reason               String?
+  /// Staff only.
+  internalNote         String?
+  createdAt            DateTime           @default(now())
+
+  application        RegistrationApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  changedByUser      User?                   @relation(fields: [changedByUserId], references: [id], onDelete: SetNull)
+  changedByAdmin     AdminUser?              @relation(fields: [changedByAdminId], references: [id], onDelete: SetNull)
+  changedByApiClient ApiClient?              @relation(fields: [changedByApiClientId], references: [id], onDelete: SetNull)
+
+  @@index([applicationId, createdAt])
+  @@map("registration_status_history")
+}
+
+model CorrectionRequest {
+  id            String           @id @default(uuid(7))
+  applicationId String
+  requestedById String?
+  /// Shown to the customer.
+  message       String
+  status        CorrectionStatus @default(OPEN)
+  resolvedAt    DateTime?
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  application RegistrationApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  requestedBy AdminUser?              @relation(fields: [requestedById], references: [id], onDelete: SetNull)
+  items       CorrectionItem[]
+
+  @@index([applicationId, status])
+  @@map("correction_requests")
+}
+
+model CorrectionItem {
+  id                  String             @id @default(uuid(7))
+  correctionRequestId String
+  kind                CorrectionItemKind
+  /// Field path or document type.
+  target              String
+  note                String?
+  createdAt           DateTime           @default(now())
+  updatedAt           DateTime           @updatedAt
+
+  correctionRequest CorrectionRequest @relation(fields: [correctionRequestId], references: [id], onDelete: Cascade)
+
+  @@index([correctionRequestId])
+  @@map("correction_items")
+}
+
+/// Internal staff notes; never exposed to customers or API clients.
+model ApplicationNote {
+  id            String   @id @default(uuid(7))
+  applicationId String
+  authorId      String?
+  body          String
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  application RegistrationApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  author      AdminUser?              @relation(fields: [authorId], references: [id], onDelete: SetNull)
+
+  @@index([applicationId, createdAt])
+  @@map("application_notes")
+}
+
+// ─── Audit and messaging ────────────────────────────────────────────────────
+
+/// Append-only: a trigger rejects UPDATE and DELETE. Metadata is redacted before writing.
+model AuditLog {
+  id         String    @id @default(uuid(7))
+  actorType  ActorType
+  actorId    String?
+  action     String
+  entityType String?
+  entityId   String?
+  ipHash     String?
+  userAgent  String?
+  requestId  String?
+  metadata   Json?
+  createdAt  DateTime  @default(now())
+
+  @@index([entityType, entityId, createdAt])
+  @@index([actorType, actorId, createdAt])
+  @@index([action, createdAt])
+  /// The unfiltered audit log, newest first.
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+model Notification {
+  id            String    @id @default(uuid(7))
+  userId        String
+  applicationId String?
+  type          String
+  title         String
+  body          String
+  readAt        DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  user        User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  application RegistrationApplication? @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt, createdAt])
+  @@map("notifications")
+}
+
+/// Transactional outbox. Payloads carry only non-sensitive template variables.
+model EmailOutbox {
+  id            String      @id @default(uuid(7))
+  template      String
+  toEmail       String
+  payload       Json
+  status        EmailStatus @default(PENDING)
+  attempts      Int         @default(0)
+  nextAttemptAt DateTime    @default(now())
+  lockedAt      DateTime?
+  lockedBy      String?
+  lastError     String?
+  sentAt        DateTime?
+  messageId     String?
+  dedupeKey     String      @unique
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  @@index([status, nextAttemptAt])
+  @@map("email_outbox")
+}
+
+model IdempotencyRecord {
+  id             String           @id @default(uuid(7))
+  scopeType      IdempotencyScope
+  scopeId        String
+  key            String
+  requestHash    String
+  state          IdempotencyState @default(IN_PROGRESS)
+  responseStatus Int?
+  /// The DTO already returned to the caller, so it is already redacted.
+  responseBody   Json?
+  applicationId  String?
+  expiresAt      DateTime
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  application RegistrationApplication? @relation(fields: [applicationId], references: [id], onDelete: SetNull)
+
+  @@unique([scopeType, scopeId, key])
+  @@index([expiresAt])
+  @@map("idempotency_records")
+}
+
+model RateLimitBucket {
+  /// e.g. login:ip:<hash>
+  key         String   @id
+  windowStart DateTime
+  count       Int      @default(0)
+  updatedAt   DateTime @updatedAt
+
+  @@index([updatedAt])
+  @@map("rate_limit_buckets")
+}
+
+// ─── Privacy (NDPA) ─────────────────────────────────────────────────────────
+
+model ConsentRecord {
+  id            String    @id @default(uuid(7))
+  applicationId String?
+  userId        String?
+  purpose       String
+  policyVersion String
+  grantedAt     DateTime  @default(now())
+  withdrawnAt   DateTime?
+  ipHash        String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  application RegistrationApplication? @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  user        User?                    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([applicationId])
+  @@map("consent_records")
+}
+
+model DataSubjectRequest {
+  id          String                   @id @default(uuid(7))
+  userId      String?
+  email       String
+  type        DataSubjectRequestType
+  status      DataSubjectRequestStatus @default(OPEN)
+  handledById String?
+  completedAt DateTime?
+  notes       String?
+  createdAt   DateTime                 @default(now())
+  updatedAt   DateTime                 @updatedAt
+
+  user      User?      @relation(fields: [userId], references: [id], onDelete: SetNull)
+  handledBy AdminUser? @relation(fields: [handledById], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@map("data_subject_requests")
+}

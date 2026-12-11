@@ -59,7 +59,7 @@
     "@playwright/test": "1.65.2",
     "@tailwindcss/turbopack": "4.3.3",
     "@types/mailparser": "^3.10.0",
-    "@types/node": "^24.19.4",
+    "@types/node": "^26.6.11",
     "@types/nodemailer": "8.0.2",
     "@types/pg": "8.23.1",
     "@types/react": "^19",

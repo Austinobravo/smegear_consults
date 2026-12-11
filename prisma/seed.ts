@@ -24,6 +24,7 @@ async function main() {
 }
 
 main().catch((error: unknown) => {
-  console.error("Seed failed:", error instanceof Error ? error.message : "unknown error");
+  // Prisma's messages span many lines with the cause last; one line keeps the cause visible in build logs.
+  console.error("Seed failed:", error instanceof Error ? error.message.replace(/\s+/g, " ").trim() : "unknown error");
   process.exit(1);
 });

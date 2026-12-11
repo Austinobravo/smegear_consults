@@ -2,6 +2,8 @@ import type { PrismaClient } from "@/generated/prisma/client";
 
 import { buildSeedData } from "./seed-data";
 
+const SEED_TRANSACTION = { maxWait: 30_000, timeout: 120_000 } as const;
+
 /** JSON with object keys sorted, so a jsonb round trip (which reorders keys) compares equal. */
 function canonicalJson(value: unknown): string {
   return JSON.stringify(value, (_key, v: unknown) =>
@@ -17,6 +19,8 @@ function canonicalJson(value: unknown): string {
  */
 export async function applySeed(prisma: PrismaClient) {
   const data = buildSeedData();
+  // Dozens of round trips in one transaction. Deploys often run far from the database (Vercel builds in the
+  // US against a database in Europe), so Prisma's 5-second default is not enough.
   await prisma.$transaction(async (tx) => {
     for (const permission of data.permissions) {
       await tx.adminPermission.upsert({
@@ -71,7 +75,7 @@ export async function applySeed(prisma: PrismaClient) {
         );
       }
     }
-  });
+  }, SEED_TRANSACTION);
 
   return {
     permissions: data.permissions.length,

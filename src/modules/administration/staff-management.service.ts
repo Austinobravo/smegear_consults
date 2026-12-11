@@ -257,7 +257,7 @@ export async function bootstrapSuperAdmin(input: { email: string; fullName: stri
       tx,
     );
     return admin;
-  });
+  }, { maxWait: 15_000, timeout: 30_000 }); // runs at deploy time, possibly far from the database
   if (!created) return { outcome: "super_admin_exists" };
   const delivered = await sendPasswordLinkTo(created, "The site setup");
   if (!delivered) await cancelPasswordLinks(created.id);

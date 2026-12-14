@@ -12,6 +12,7 @@ import { type FormProgress, progress, pruneHidden, walkFields, topLevelFields } 
 import { documentTypesOf } from "@/registration-engine/documents";
 import { fieldLabel } from "@/registration-engine/labels";
 import { getServiceDefinition } from "@/registration-engine/definitions";
+import { ISSUED_OUTPUTS, normalizeRegistrationNumber } from "@/registration-engine/issued";
 import { type ApplicationStatus, canTransition } from "@/registration-engine/status";
 import type { Field, FormValues, ServiceDefinition } from "@/registration-engine/types";
 import { FILE_KINDS } from "@/registration-engine/uploads";
@@ -382,8 +383,9 @@ async function reconcileDocuments(
   applicationId: string,
   links: readonly DocumentLink[],
 ): Promise<{ added: number; replaced: number; removed: number }> {
+  // Only the applicant's documents: issued ones are SME GEAR's and never touched by the form.
   const current = await tx.registrationDocument.findMany({
-    where: { applicationId, supersededById: null },
+    where: { applicationId, supersededById: null, source: "APPLICANT" },
     select: { id: true, uploadId: true, documentType: true },
   });
   const byUpload = new Map(current.map((d) => [d.uploadId, d]));
@@ -620,6 +622,8 @@ export async function transitionApplication(
     internalNote?: string;
     /** For ACTION_REQUIRED: the fields and documents to correct. */
     corrections?: readonly CorrectionItemInput[];
+    /** Required for COMPLETED: the number the agency assigned. */
+    registrationNumber?: string;
     meta?: RequestMeta;
     requestId?: string;
   },
@@ -640,6 +644,21 @@ export async function transitionApplication(
   } else if (corrections.length > 0) {
     return { ok: false, reason: "invalid", issues: [{ path: "corrections", message: "Corrections can only be listed when asking for action." }] };
   }
+  let registrationNumber: string | null = null;
+  if (input.to === "COMPLETED") {
+    // A completed registration always says what was registered, for the applicant and the partner.
+    const { numberLabel, numberExample } = ISSUED_OUTPUTS[application.service.slug];
+    registrationNumber = input.registrationNumber ? normalizeRegistrationNumber(input.registrationNumber) : null;
+    if (!registrationNumber) {
+      return {
+        ok: false,
+        reason: "invalid",
+        issues: [{ path: "registrationNumber", message: `Enter the ${numberLabel}, for example ${numberExample}.` }],
+      };
+    }
+  } else if (input.registrationNumber !== undefined) {
+    return { ok: false, reason: "invalid", issues: [{ path: "registrationNumber", message: "The registration number is recorded on completion." }] };
+  }
 
   const now = new Date();
   try {
@@ -650,7 +669,7 @@ export async function transitionApplication(
           status: input.to,
           version: { increment: 1 },
           ...(input.to === "APPROVED" || input.to === "REJECTED" || input.to === "CANCELLED" ? { decidedAt: now } : {}),
-          ...(input.to === "COMPLETED" ? { completedAt: now } : {}),
+          ...(input.to === "COMPLETED" ? { completedAt: now, registrationNumber } : {}),
           ...(FINAL_STATUSES.includes(input.to) ? { draftData: null, submittedData: null } : {}),
         },
       });
@@ -679,7 +698,7 @@ export async function transitionApplication(
         select: { id: true },
       });
       // Only the applicant-facing reason is emailed; the internal note never leaves the staff portal.
-      await queueApplicationEmails(tx, application.id, history.id, { kind: "status", status: input.to, reason: input.reason });
+      await queueApplicationEmails(tx, application.id, history.id, { kind: "status", status: input.to, reason: input.reason, registrationNumber });
       await recordAudit(
         {
           actorType: "ADMIN",

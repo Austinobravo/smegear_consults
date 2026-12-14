@@ -130,4 +130,56 @@ test.describe("staff portal", () => {
     await expect(their.getByText(/do not have access to staff management/i)).toBeVisible();
     await theirs.close();
   });
+
+  test("issue a partner key, then see the partner's requests, failures and applications", async ({ browser }, testInfo) => {
+    test.setTimeout(180_000);
+    const baseURL = testInfo.project.use.baseURL!;
+    const { context, page } = await staffSession(browser, testInfo.project.name, baseURL, "portal");
+    const partnerName = `MarketTest ${testInfo.project.name} ${Date.now()}`;
+
+    await page.goto("/admin/api-keys");
+    await page.getByRole("button", { name: "Issue a key" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("combobox", { name: /^Partner/ }).selectOption("new");
+    await dialog.getByLabel("Partner name").fill(partnerName);
+    await dialog.getByLabel("Technical contact email").fill(`e2e.partner.${testInfo.project.name}@smegear.test`);
+    await dialog.getByLabel("Key name").fill("Integration test");
+    await dialog.getByRole("checkbox", { name: /REGISTRATIONS_WRITE/ }).check();
+    await dialog.getByRole("button", { name: "Issue key" }).click();
+    const key = (await dialog.getByLabel("New API key").textContent())!.trim();
+    expect(key).toMatch(/^smg_live_/);
+    await expect(dialog.getByText("Authorization: Bearer <key>")).toBeVisible();
+    await dialog.getByRole("button", { name: "Done" }).click();
+
+    // The partner calls the API from its own server.
+    const partner = await browser.newContext({ baseURL });
+    const headers = { Authorization: `Bearer ${key}` };
+    expect((await partner.request.get("/api/v1/services", { headers })).status()).toBe(200);
+    const consent = { accepted: true, policyVersion: "2026-12" };
+    const valid = { serviceSlug: "scuml", applicant: { fullName: "Ada Obi", email: "ada@example.com" }, consent };
+    const invalid = { ...valid, submit: true, applicant: { fullName: "Ada Obi", email: "not-an-email" } };
+    // No Idempotency-Key, then answers that fail validation.
+    expect((await partner.request.post("/api/v1/registrations", { headers, data: valid })).status()).toBe(400);
+    expect((await partner.request.post("/api/v1/registrations", { headers: { ...headers, "Idempotency-Key": `e2e-${Date.now()}` }, data: invalid })).status()).toBe(422);
+    await partner.close();
+
+    // Newest partner first: its card leads to its activity page.
+    await page.getByRole("link", { name: "Activity, files and applications" }).first().click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(partnerName, SLOW);
+    const requests = page.getByRole("region", { name: "Requests" }).or(page.locator("section[aria-labelledby=activity-heading]"));
+    await expect(requests.getByRole("row")).toHaveCount(4); // header + 3 requests
+    await expect(requests.getByText("IDEMPOTENCY_KEY_REQUIRED")).toBeVisible();
+    await expect(requests.getByText("VALIDATION_FAILED")).toBeVisible();
+    await expect(requests.getByText(/applicant\.email/)).toBeVisible();
+    await expect(page.getByText("2 failed")).toBeVisible();
+    await expectAccessible(page);
+
+    await page.getByRole("link", { name: "Failed only" }).click();
+    await expect(requests.getByRole("row")).toHaveCount(3, SLOW);
+
+    await page.getByRole("link", { name: "Their applications" }).click();
+    await expect(page.getByRole("link", { name: `Remove the partner filter (${partnerName})` })).toBeVisible(SLOW);
+    await expect(page.getByText("No applications match")).toBeVisible();
+    await context.close();
+  });
 });

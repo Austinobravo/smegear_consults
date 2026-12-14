@@ -35,6 +35,7 @@ export const PATCH = defineRoute(
         reason: body.reason,
         internalNote: body.internalNote,
         corrections: body.corrections,
+        registrationNumber: body.registrationNumber,
         meta,
         requestId,
       },

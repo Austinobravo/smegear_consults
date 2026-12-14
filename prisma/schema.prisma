@@ -91,6 +91,12 @@ enum DocumentReviewStatus {
   REJECTED
 }
 
+/// Who provided a document: the applicant (with the application) or SME GEAR (the issued result).
+enum DocumentSource {
+  APPLICANT
+  ISSUED
+}
+
 enum CorrectionStatus {
   OPEN
   RESOLVED
@@ -237,7 +243,8 @@ model AdminUser {
   apiKeysRevoked      ApiKey[]                    @relation("ApiKeyRevokedBy")
   applicationsCreated RegistrationApplication[]
   uploads             Upload[]
-  documentsReviewed   RegistrationDocument[]
+  documentsReviewed   RegistrationDocument[]      @relation("DocumentReviewedBy")
+  documentsIssued     RegistrationDocument[]      @relation("DocumentIssuedBy")
   statusChanges       RegistrationStatusHistory[]
   correctionRequests  CorrectionRequest[]
   notes               ApplicationNote[]
@@ -380,6 +387,7 @@ model ApiClient {
   applications  RegistrationApplication[]
   uploads       Upload[]
   statusChanges RegistrationStatusHistory[]
+  requestLogs   ApiRequestLog[]
 
   @@map("api_clients")
 }
@@ -404,12 +412,38 @@ model ApiKey {
   createdAt          DateTime   @default(now())
   updatedAt          DateTime   @updatedAt
 
-  apiClient ApiClient  @relation(fields: [apiClientId], references: [id], onDelete: Cascade)
-  revokedBy AdminUser? @relation("ApiKeyRevokedBy", fields: [revokedById], references: [id], onDelete: SetNull)
-  createdBy AdminUser? @relation("ApiKeyCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  apiClient   ApiClient       @relation(fields: [apiClientId], references: [id], onDelete: Cascade)
+  revokedBy   AdminUser?      @relation("ApiKeyRevokedBy", fields: [revokedById], references: [id], onDelete: SetNull)
+  createdBy   AdminUser?      @relation("ApiKeyCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  requestLogs ApiRequestLog[]
 
   @@index([apiClientId])
   @@map("api_keys")
+}
+
+/// One row per API-key request, so staff can see what a partner is doing and help when calls fail.
+/// Holds no request or response bodies and no query strings (they can carry personal data): only the
+/// method, the path (ids, never names), the outcome, the paths of fields that failed validation (never
+/// their values) and the request id. Deleted after 30 days.
+model ApiRequestLog {
+  id          String   @id @default(uuid(7))
+  apiClientId String
+  apiKeyId    String?
+  method      String
+  path        String
+  status      Int
+  errorCode   String?
+  errorFields String[]
+  requestId   String
+  durationMs  Int
+  createdAt   DateTime @default(now())
+
+  apiClient ApiClient @relation(fields: [apiClientId], references: [id], onDelete: Cascade)
+  apiKey    ApiKey?   @relation(fields: [apiKeyId], references: [id], onDelete: SetNull)
+
+  @@index([apiClientId, createdAt])
+  @@index([createdAt])
+  @@map("api_request_logs")
 }
 
 // ─── Service catalogue ──────────────────────────────────────────────────────
@@ -470,18 +504,20 @@ model RegistrationApplication {
   onBehalfOfEmail   String?
 
   /// encrypted JSON of the in-progress form (or of corrections in progress); cleared at submission
-  draftData    String?
-  draftSavedAt DateTime?
+  draftData     String?
+  draftSavedAt  DateTime?
   /// encrypted JSON of the answers last submitted, the starting point for corrections;
   /// cleared once a decision makes corrections impossible (approved, rejected, completed, cancelled)
   submittedData String?
 
-  submittedAt DateTime?
-  decidedAt   DateTime?
-  completedAt DateTime?
-  deletedAt   DateTime?
-  createdAt   DateTime  @default(now())
-  updatedAt   DateTime  @updatedAt
+  submittedAt        DateTime?
+  decidedAt          DateTime?
+  completedAt        DateTime?
+  /// The number the agency assigned (BN, RC, IT, …), recorded by staff on completion.
+  registrationNumber String?
+  deletedAt          DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
 
   service           RegistrationService      @relation(fields: [serviceId], references: [id], onDelete: Restrict)
   definitionVersion ServiceDefinitionVersion @relation(fields: [definitionVersionId], references: [id], onDelete: Restrict)
@@ -814,8 +850,11 @@ model Upload {
 model RegistrationDocument {
   id             String               @id @default(uuid(7))
   applicationId  String
-  /// Key from the service definition, e.g. cac_certificate or trustee_passport.
+  /// Key from the service definition, e.g. cac_certificate or trustee_passport (or, for issued
+  /// documents, from src/registration-engine/issued.ts).
   documentType   String
+  source         DocumentSource       @default(APPLICANT)
+  issuedById     String?
   personId       String?
   productId      String?
   uploadId       String               @unique
@@ -832,7 +871,8 @@ model RegistrationDocument {
   person       Person?                 @relation(fields: [personId], references: [id], onDelete: SetNull)
   product      Product?                @relation(fields: [productId], references: [id], onDelete: SetNull)
   upload       Upload                  @relation(fields: [uploadId], references: [id], onDelete: Restrict)
-  reviewedBy   AdminUser?              @relation(fields: [reviewedById], references: [id], onDelete: SetNull)
+  reviewedBy   AdminUser?              @relation("DocumentReviewedBy", fields: [reviewedById], references: [id], onDelete: SetNull)
+  issuedBy     AdminUser?              @relation("DocumentIssuedBy", fields: [issuedById], references: [id], onDelete: SetNull)
   supersededBy RegistrationDocument?   @relation("DocumentSupersession", fields: [supersededById], references: [id], onDelete: SetNull)
   supersedes   RegistrationDocument?   @relation("DocumentSupersession")
 

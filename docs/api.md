@@ -38,6 +38,9 @@ Cookie-based requests that change data must come from the site's own origin (CSR
 - Each key has **scopes**, an optional **expiry**, an optional **IP allowlist** (addresses or CIDR ranges)
   and its own **rate limit** (default 60 requests per minute). Its last use and use count are recorded.
 - An API key never grants staff permissions. Staff-only endpoints answer `403 API_KEY_NOT_ALLOWED`.
+- For support, we keep a 30-day record of each call made with your key: method, path, status, error `code`,
+  the names of any fields that failed validation, and the `X-Request-Id`. Request and response bodies, query
+  strings and field values are never recorded. Quote the request id when you contact us.
 
 | Scope | Allows |
 | --- | --- |
@@ -95,6 +98,14 @@ registration.** Retrying with the same key and the same body within 24 hours ret
 instead of creating a duplicate. The same key with a different body is `409 IDEMPOTENCY_KEY_REUSED`. Use a
 new random key (a UUID) for each logical operation.
 
+- Create the key once per logical operation (for example, once per partner order) and store it **before** the
+  first attempt, so every retry after a timeout, network error or `5xx` sends the same key and the same body.
+- `409 IDEMPOTENCY_IN_PROGRESS` means the first attempt is still running: wait a moment and retry with the same key.
+- **Uploads take no `Idempotency-Key`.** Retrying `POST /uploads` or `POST /registrations/{id}/documents`
+  stores a second copy of the file. That is harmless: only the upload ids you put in the answers are
+  attached, unused uploads are deleted after their `expiresAt`, and you can remove one sooner with
+  `DELETE /uploads/{id}`.
+
 **Rate limits.** Each API key has its own per-minute limit, and signed-in customers and staff may make up to
 120 changes per minute. Responses include `RateLimit-Remaining`; a `429` includes `Retry-After`. Sign-in,
 uploads and other sensitive actions have tighter limits (see [security.md](security.md)).
@@ -105,14 +116,17 @@ four characters are replaced with `•`. Customers and partners can never read t
 ## 5. A partner integration, step by step
 
 1. `GET /services` and `GET /services/{slug}`: fetch the service list and the form for the service you
-   need. Forms are versioned; `definitionVersion` says which version is current.
+   need. Forms are versioned; `definitionVersion` says which version is current. Each file field gives its
+   `documentType` (for example `nin_slip`), which you send with the upload.
 2. `POST /uploads` (multipart: one `file` plus its `documentType`): upload each required document. Files
    are checked by their content, not their name. Each form field lists the types it accepts (PDF, JPEG,
-   PNG or WebP) up to the configured size. Keep each
+   PNG or WebP) up to the configured size (8 MB by default). **When the site is hosted on Vercel, keep each
+   file under 4 MB:** Vercel refuses request bodies over about 4.5 MB before they reach the API. Keep each
    returned upload `id`.
 3. `POST /registrations` with an `Idempotency-Key`, the `serviceSlug`, the applicant's name and email,
    your own `externalReference` if you have one, and the answers (file fields hold upload ids). Add
-   `"submit": true` to submit in the same call; the answers are fully validated first.
+   `"submit": true` to submit in the same call; the answers are fully validated first. A file field holds a
+   list of upload ids, for example `"ninSlip": ["<upload id>"]`.
 4. Track progress with `GET /registrations/{id}` and `GET /registrations/{id}/history`. The applicant is
    also emailed at each step.
 5. If staff ask for corrections (status `ACTION_REQUIRED`), `GET /registrations/{id}/draft`, change the
@@ -121,6 +135,32 @@ four characters are replaced with `•`. Customers and partners can never read t
 
 A complete set of example answers for each service is shown in Swagger UI, under each operation's request
 examples.
+
+### Completion: the registration number and the final documents
+
+When the agency has registered the business, staff mark the registration `COMPLETED`. From then on:
+
+- `GET /registrations/{id}` has `registrationNumber`, the number the agency assigned (for example
+  `BN1234567` for a business name, `RC1234567` for a company), and `completedAt`.
+- `GET /registrations/{id}/documents?source=issued` lists the documents SME GEAR delivers. Each has
+  `source: "issued"` and a stable `documentType`; download it from its `downloadUrl` (a `303` redirect to a
+  link valid for a few minutes, so fetch it when you need the file rather than storing the link).
+
+| Service | Issued `documentType` values |
+| --- | --- |
+| `cac-business-name` | `cac_certificate` (certificate of registration), `status_report` |
+| `cac-company` | `cac_certificate` (certificate of incorporation), `status_report`, `memorandum_and_articles` |
+| `ngo-church-mosque-association` | `cac_certificate`, `constitution` |
+| `scuml` | `scuml_certificate` |
+| `trademark` | `trademark_acknowledgement`, `trademark_certificate` |
+| `nafdac` | `nafdac_certificate` |
+| `export-license` | `export_certificate` |
+| Any service | `other_document` (there may be several) |
+
+Staff can attach these as soon as a registration is `APPROVED`, so some may appear before `COMPLETED`;
+treat the registration as finished only at `COMPLETED`. If staff replace a document, the list shows only
+the new one (its `id` changes), so look documents up by `documentType` rather than keeping old ids. Without
+`?source=issued`, the list returns the applicant's documents too, marked `source: "applicant"`.
 
 ## 6. Things the API will not do
 

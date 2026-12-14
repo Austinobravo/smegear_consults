@@ -36,7 +36,22 @@ export type ListFilters = {
   q?: string;
   createdFrom?: Date;
   createdTo?: Date;
+  /** Staff only: who started the application, and which API partner. */
+  channel?: "customer" | "partner" | "staff";
+  partner?: string;
 };
+
+/** Mirrors the `channel` of a staff summary: staff-created wins, then partner, else customer. */
+function channelWhere(channel: NonNullable<ListFilters["channel"]>): Prisma.RegistrationApplicationWhereInput {
+  switch (channel) {
+    case "staff":
+      return { createdByAdminId: { not: null } };
+    case "partner":
+      return { createdByAdminId: null, apiClientId: { not: null } };
+    case "customer":
+      return { createdByAdminId: null, apiClientId: null };
+  }
+}
 
 function listWhere(scope: ApplicationScope, filters: Omit<ListFilters, "page" | "pageSize" | "sort">): Prisma.RegistrationApplicationWhereInput {
   const q = filters.q?.trim();
@@ -48,6 +63,8 @@ function listWhere(scope: ApplicationScope, filters: Omit<ListFilters, "page" | 
       ? { createdAt: { ...(filters.createdFrom ? { gte: filters.createdFrom } : {}), ...(filters.createdTo ? { lt: filters.createdTo } : {}) } }
       : {}),
     ...(q ? { OR: searchConditions(scope, q) } : {}),
+    ...(scope.kind === "staff" && filters.channel ? channelWhere(filters.channel) : {}),
+    ...(scope.kind === "staff" && filters.partner ? { apiClientId: filters.partner } : {}),
   };
 }
 
@@ -134,13 +151,21 @@ async function exists(scope: ApplicationScope, applicationId: string) {
   return row !== null;
 }
 
-/** Current documents (superseded ones are history, not shown here). */
-export async function listDocuments(scope: ApplicationScope, applicationId: string) {
+/**
+ * Current documents: superseded ones are history and withdrawn issued ones are
+ * gone, so neither is shown. `source` narrows to the applicant's or the issued ones.
+ */
+export async function listDocuments(scope: ApplicationScope, applicationId: string, { source }: { source?: "applicant" | "issued" } = {}) {
   if (!(await exists(scope, applicationId))) return null;
   const rows = await getDb().registrationDocument.findMany({
-    where: { applicationId, supersededById: null },
+    where: {
+      applicationId,
+      supersededById: null,
+      upload: { status: "ATTACHED" },
+      ...(source ? { source: source === "issued" ? "ISSUED" : "APPLICANT" } : {}),
+    },
     select: documentSelect,
-    orderBy: [{ documentType: "asc" }, { createdAt: "asc" }],
+    orderBy: [{ source: "asc" }, { documentType: "asc" }, { createdAt: "asc" }],
   });
   return rows.map(toDocument);
 }

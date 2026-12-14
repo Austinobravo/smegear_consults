@@ -70,7 +70,7 @@ const PERMISSIONS_POLICY = [
 ].join(", ");
 
 /** Rules in order: for the same header, the last matching rule wins. */
-export function securityHeaders({ development }: { development: boolean }): HeaderRule[] {
+export function securityHeaders({ development, staging = false }: { development: boolean; staging?: boolean }): HeaderRule[] {
   return [
     {
       source: "/:path*",
@@ -86,6 +86,8 @@ export function securityHeaders({ development }: { development: boolean }): Head
         { key: "Cross-Origin-Resource-Policy", value: "same-origin" },
         { key: "X-DNS-Prefetch-Control", value: "off" },
         { key: "X-Permitted-Cross-Domain-Policies", value: "none" },
+        // A staging copy must never appear in search results.
+        ...(staging ? [{ key: "X-Robots-Tag", value: "noindex, nofollow" }] : []),
       ],
     },
     { source: "/api/:path*", headers: [{ key: "Content-Security-Policy", value: API_CSP }] },

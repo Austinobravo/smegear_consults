@@ -101,6 +101,18 @@ Single use, enforced with a conditional update. Table `admin_password_tokens`.
 **ApiKey**: `apiClientId`, `name`, `prefix` (unique), `secretHash`, `scopes ApiScope[]`, `ipAllowlist String[]`,
 `expiresAt`, `revokedAt`, `revokedById`, `lastUsedAt`, `lastUsedIpHash`, `usageCount BigInt`, `rateLimitPerMinute`, `createdById`.
 
+**Issued documents and registration numbers** (2026-12-15): `RegistrationDocument.source` (`APPLICANT | ISSUED`,
+default `APPLICANT`) and `issuedById` mark the documents SME GEAR delivers on completion; their types come from
+`src/registration-engine/issued.ts`. Withdrawing one deletes its upload, which hides it everywhere.
+`RegistrationApplication.registrationNumber` holds the number the agency assigned (BN, RC, IT…), required on
+completion. Migration `20261215000000_issued_documents`.
+
+**ApiRequestLog** (2026-12-14): `apiClientId`, `apiKeyId` (null once the key is deleted), `method`, `path` (no query
+string), `status`, `errorCode`, `errorFields String[]` (paths of fields that failed validation, never their values),
+`requestId`, `durationMs`. One row per request made with a recognised key, successful or not, so staff can see what
+a partner is doing on `/admin/api-keys/{id}`. No bodies, headers or IP addresses. Indexes `(apiClientId, createdAt)`
+and `(createdAt)`. Deleted after 30 days. Table `api_request_logs`.
+
 ## 3. Catalogue
 
 **RegistrationService**: `slug` (unique: `scuml`, `ngo-church-mosque-association`, `trademark`,
@@ -225,7 +237,7 @@ download), so `ACCESS` rows are not created; `RECTIFICATION` is reserved.
 
 Retention (implemented): expired or revoked sessions and used tokens are deleted after 30 days,
 idempotency records when they expire, idle rate-limit counters after a day, sent emails after 30 days and
-failed ones after 90; encrypted answer snapshots are erased at the final decision.
+failed ones after 90, API request log rows after 30 days; encrypted answer snapshots are erased at the final decision.
 
 Retention (not yet automated): anonymising applications in a final state once the legal retention period
 has passed (null the encrypted fields, delete the documents from Cloudinary, keep reference, service,

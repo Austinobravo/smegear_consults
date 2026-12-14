@@ -93,30 +93,33 @@ describe("authenticating requests", () => {
   it("rejects revoked and expired keys", async () => {
     const revoked = await newKey();
     await revokeApiKey(revoked.id, adminId);
-    expect(await authenticateApiKey(request(revoked.key), uniqueMeta())).toEqual({ ok: false, failure: "revoked" });
+    // The key is named in the result (for the request log) once it was recognised.
+    expect(await authenticateApiKey(request(revoked.key), uniqueMeta())).toEqual({ ok: false, failure: "revoked", key: { clientId, keyId: revoked.id } });
 
     const expired = await newKey({ expiresAt: new Date(Date.now() - 1000) });
-    expect(await authenticateApiKey(request(expired.key), uniqueMeta())).toEqual({ ok: false, failure: "expired" });
+    expect(await authenticateApiKey(request(expired.key), uniqueMeta())).toEqual({ ok: false, failure: "expired", key: { clientId, keyId: expired.id } });
   });
 
   it("rejects keys of a deactivated client", async () => {
     const other = await createApiClient({ name: "Old Partner", contactEmail: "old@partner.example" }, adminId);
-    const { key } = await issueApiKey({ apiClientId: other.id, name: "k", scopes: ["SERVICES_READ"] }, adminId);
+    const { key, id } = await issueApiKey({ apiClientId: other.id, name: "k", scopes: ["SERVICES_READ"] }, adminId);
     await t.prisma.apiClient.update({ where: { id: other.id }, data: { isActive: false } });
-    expect(await authenticateApiKey(request(key), uniqueMeta())).toEqual({ ok: false, failure: "client_inactive" });
+    expect(await authenticateApiKey(request(key), uniqueMeta())).toEqual({ ok: false, failure: "client_inactive", key: { clientId: other.id, keyId: id } });
   });
 
   it("enforces the IP allowlist (IPv4 and IPv6 CIDR)", async () => {
-    const { key } = await newKey({ ipAllowlist: ["203.0.113.0/24", "2001:db8::/32"] });
+    const { key, id } = await newKey({ ipAllowlist: ["203.0.113.0/24", "2001:db8::/32"] });
     expect((await authenticateApiKey(request(key), { ip: "203.0.113.77", userAgent: null })).ok).toBe(true);
     expect((await authenticateApiKey(request(key), { ip: "2001:db8::1", userAgent: null })).ok).toBe(true);
     expect(await authenticateApiKey(request(key), { ip: "198.51.100.1", userAgent: null })).toEqual({
       ok: false,
       failure: "ip_not_allowed",
+      key: { clientId, keyId: id },
     });
     expect(await authenticateApiKey(request(key), { ip: null, userAgent: null })).toEqual({
       ok: false,
       failure: "ip_not_allowed",
+      key: { clientId, keyId: id },
     });
   });
 

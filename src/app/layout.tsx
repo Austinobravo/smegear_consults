@@ -35,6 +35,12 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         >
           Skip to main content
         </a>
+        {/* Read at build time: staging is its own deployment, built with APP_ENVIRONMENT=staging. */}
+        {process.env.APP_ENVIRONMENT === "staging" ? (
+          <p role="note" className="bg-accent-400 px-4 py-1.5 text-center text-sm font-semibold text-slate-950">
+            Staging: a test copy of SME GEAR. Nothing here is a real registration.
+          </p>
+        ) : null}
         {children}
         <Toaster />
       </body>

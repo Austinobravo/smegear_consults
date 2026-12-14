@@ -39,6 +39,7 @@ export const summarySelect = {
   submittedAt: true,
   decidedAt: true,
   completedAt: true,
+  registrationNumber: true,
   service: { select: { slug: true, name: true } },
 } satisfies Prisma.RegistrationApplicationSelect;
 
@@ -58,6 +59,7 @@ export function toSummary(row: SummaryRow) {
     submittedAt: row.submittedAt?.toISOString() ?? null,
     decidedAt: row.decidedAt?.toISOString() ?? null,
     completedAt: row.completedAt?.toISOString() ?? null,
+    registrationNumber: row.registrationNumber,
   };
 }
 
@@ -236,6 +238,7 @@ export type ApplicationDetail = ReturnType<typeof toDetail>;
 export const documentSelect = {
   id: true,
   documentType: true,
+  source: true,
   personId: true,
   productId: true,
   reviewStatus: true,
@@ -250,6 +253,7 @@ export function toDocument(row: DocumentRow) {
   return {
     id: row.id,
     documentType: row.documentType,
+    source: row.source === "ISSUED" ? ("issued" as const) : ("applicant" as const),
     filename: row.upload.originalFilename,
     mime: row.upload.detectedMime,
     bytes: row.upload.bytes,

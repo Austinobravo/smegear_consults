@@ -27,6 +27,12 @@ export const customerSchema = z
 
 export const apiClientsQuery = z.strictObject({ ...paginationQuery });
 
+/** A partner's request log: every request, or only failures or successes. */
+export const apiActivityQuery = z.strictObject({
+  ...paginationQuery,
+  outcome: z.enum(["errors", "success"]).optional(),
+});
+
 export const apiKeySchema = z
   .strictObject({
     id: z.uuid(),

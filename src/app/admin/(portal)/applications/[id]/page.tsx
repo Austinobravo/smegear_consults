@@ -1,4 +1,4 @@
-import { ArrowLeft, Download, FileText, History, Mail, MessageSquare, Pencil, Phone, TriangleAlert, User } from "lucide-react";
+import { ArrowLeft, Award, Download, FileText, History, Mail, MessageSquare, Pencil, Phone, TriangleAlert, User } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -8,6 +8,7 @@ import { NoAccess } from "@/components/admin/admin-page";
 import { CHANNEL_LABELS, formatDateTime } from "@/components/admin/format";
 import { DeleteApplication } from "@/components/admin/review/delete-application";
 import { DocumentReview } from "@/components/admin/review/document-review";
+import { IssuedDocuments } from "@/components/admin/review/issued-documents";
 import { AddNote } from "@/components/admin/review/notes-panel";
 import { RevealableAnswers } from "@/components/admin/review/revealable-answers";
 import { type CorrectionTargets, StatusPanel } from "@/components/admin/review/status-panel";
@@ -27,6 +28,7 @@ import type { ServiceSlug } from "@/registration-engine/catalogue";
 import { topLevelFields, walkFields } from "@/registration-engine/conditions";
 import { getServiceDefinition } from "@/registration-engine/definitions";
 import { documentTypesOf } from "@/registration-engine/documents";
+import { ISSUED_OUTPUTS, ISSUING_STATUSES, issuedDocumentLabel } from "@/registration-engine/issued";
 import { documentLabel, fieldLabel, stepOfPath } from "@/registration-engine/labels";
 import { STATUS_META, STATUS_TRANSITIONS } from "@/registration-engine/status";
 import type { ServiceDefinition } from "@/registration-engine/types";
@@ -54,7 +56,7 @@ async function ApplicationContent({ params, searchParams }: { params: Promise<{ 
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
   const can = (permission: Parameters<typeof admin.permissions.has>[0]) => admin.permissions.has(permission);
   const scope = { kind: "staff" as const };
-  const [application, history, context, notes, answers, documents] = await Promise.all([
+  const [application, history, context, notes, answers, allDocuments] = await Promise.all([
     getApplication(scope, id),
     listHistory(scope, id),
     staffContext(id),
@@ -64,7 +66,14 @@ async function ApplicationContent({ params, searchParams }: { params: Promise<{ 
   ]);
   if (!application || !history || !context || !notes || !answers) notFound();
 
-  const definition = getServiceDefinition(application.service.slug as ServiceSlug);
+  const slug = application.service.slug as ServiceSlug;
+  const definition = getServiceDefinition(slug);
+  const documents = allDocuments?.filter((d) => d.source === "applicant") ?? null;
+  const issued = (allDocuments ?? [])
+    .filter((d) => d.source === "issued")
+    .map((d) => ({ ...d, label: issuedDocumentLabel(slug, d.documentType) }));
+  const outputs = ISSUED_OUTPUTS[slug];
+  const issuing = (ISSUING_STATUSES as readonly string[]).includes(application.status);
   const files = await fileInfoFor(uploadIdsInAnswers(answers.values));
   const next = STATUS_TRANSITIONS[application.status].filter((s) => (STAFF_TARGET_STATUSES as readonly string[]).includes(s));
   const openCorrection = application.corrections.find((c) => c.status === "OPEN");
@@ -175,12 +184,38 @@ async function ApplicationContent({ params, searchParams }: { params: Promise<{ 
 
       <div className="grid gap-6 xl:grid-cols-[3fr_2fr]">
         <div className="flex min-w-0 flex-col gap-6">
+          {allDocuments && (issuing || issued.length > 0 || application.registrationNumber) ? (
+            <Card className="ring-2 ring-emerald-200">
+              <CardContent className="flex flex-col gap-4">
+                <div>
+                  <h2 className="flex items-center gap-2 text-lg font-bold">
+                    <Award aria-hidden="true" className="size-5 text-emerald-600" />
+                    Issued documents
+                  </h2>
+                  <p className="text-sm text-slate-600">
+                    {`What we deliver. The applicant${context.channel === "partner" ? " and the API partner" : ""} can download these as soon as they are attached.`}
+                  </p>
+                </div>
+                <IssuedDocuments
+                  applicationId={id}
+                  documents={issued}
+                  types={outputs.documents}
+                  numberLabel={outputs.numberLabel}
+                  numberExample={outputs.numberExample}
+                  registrationNumber={application.registrationNumber}
+                  canIssue={can("registrations.issue_documents")}
+                  open={issuing}
+                />
+              </CardContent>
+            </Card>
+          ) : null}
+
           {documents ? (
             <Card>
               <CardContent className="flex flex-col gap-4">
                 <h2 className="flex items-center gap-2 text-lg font-bold">
                   <FileText aria-hidden="true" className="size-5 text-brand-600" />
-                  Documents
+                  Applicant&apos;s documents
                 </h2>
                 {documents.length === 0 ? (
                   <p className="text-sm text-slate-600">No documents attached yet. Files are attached when the application is submitted.</p>
@@ -250,7 +285,14 @@ async function ApplicationContent({ params, searchParams }: { params: Promise<{ 
             <Card>
               <CardContent className="flex flex-col gap-4">
                 <h2 className="text-lg font-bold">Status</h2>
-                <StatusPanel applicationId={id} version={application.version} status={application.status} next={next} targets={correctionTargets(definition)} />
+                <StatusPanel
+                  applicationId={id}
+                  version={application.version}
+                  status={application.status}
+                  next={next}
+                  targets={correctionTargets(definition)}
+                  completion={{ numberLabel: outputs.numberLabel, numberExample: outputs.numberExample, issuedCount: issued.length }}
+                />
               </CardContent>
             </Card>
           ) : null}

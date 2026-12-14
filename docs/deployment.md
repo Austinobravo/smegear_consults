@@ -357,6 +357,10 @@ outbox only retries failures, but retries matter. Use a free external scheduler 
 | Email outbox | `https://<domain>/api/cron/process-outbox` | every 5 minutes | `POST`, header `Authorization: Bearer <CRON_SECRET>` |
 | Upload cleanup | `https://<domain>/api/cron/cleanup-uploads` | hourly | the same |
 
+Use the exact address in `APP_BASE_URL` (for example `https://www.smegear.com`), not one that redirects to
+it: many schedulers drop the `Authorization` header when they follow a redirect, and the job then fails
+with `401`.
+
 The scheduler stores your `CRON_SECRET`. That secret can only trigger these idempotent jobs, but if you
 stop using the service, rotate it (section 11).
 
@@ -376,3 +380,104 @@ stop using the service, rotate it (section 11).
    (13.5).
 3. Watch the build log for the database step. If anything goes wrong, **Deployments → previous deployment →
    Promote** rolls back instantly. Migrations are additive, so the previous build still works.
+
+## 14. Staging, for partner acceptance tests
+
+A second, permanent copy of the site at `https://staging.smegear.com`, with its own database, keys and
+files. Partners test their integration there, and your staff move test applications through review,
+corrections and completion, without touching real customers. It costs nothing extra on Hobby and Neon's
+free plan.
+
+**Never copy production data into staging.** Production holds real people's identity numbers. Staging
+starts empty and only ever holds made-up test data.
+
+### 14.1 A `staging` branch
+
+```bash
+git checkout -b staging
+git push -u origin staging
+```
+
+Vercel deploys every push to `staging` as a Preview deployment. To release something to staging, merge
+`main` into `staging` and push.
+
+### 14.2 An empty database
+
+In the Neon console, open the same project, then **Databases → New database**: name it
+`smegear_staging`, owner the same role. Open **Connect**, choose that database, and copy two connection
+strings: the **pooled** one and, with pooling switched off, the **direct** one. Both must end in
+`/smegear_staging?sslmode=require`.
+
+Don't use a Neon *branch* of production for this: a branch is a copy of production, real data included.
+
+### 14.3 Its own settings
+
+Run `npm run keys:generate` again and keep this second set separate from production's. In Vercel:
+**Settings → Environment Variables**, environment **Preview**, and pick the **staging** branch ("Preview
+(staging)"), so these values apply to that branch only. Add:
+
+| Variable | Value |
+| --- | --- |
+| The eight keys | The new `npm run keys:generate` output. Never reuse production's |
+| `APP_ENVIRONMENT` | `staging`: every page shows a staging banner, every email subject starts with `[Staging]`, and search engines are told not to index it |
+| `APP_BASE_URL` | `https://staging.smegear.com` |
+| `DEPLOY_DB_ON_PREVIEW` | `1`, so staging builds apply migrations and the seed to the staging database |
+| `DATABASE_URL` | The pooled `smegear_staging` string |
+| `DATABASE_URL_UNPOOLED` | The direct `smegear_staging` string |
+| `DATABASE_POOL_MAX` | `3` |
+| `CLOUDINARY_FOLDER` | `smegear-staging`, so test files never mix with real ones |
+| `CLOUDINARY_*`, `SMTP_*`, `MAIL_FROM`, `MAIL_FROM_NAME`, `UPLOAD_MAX_FILE_BYTES`, `LOG_LEVEL` | Same as production |
+| `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_NAME` | Your work email, for staging's first super admin |
+
+Check that nothing from the Neon integration is also set for Preview: if the integration added its own
+`DATABASE_URL` to Preview, remove it there, so only the branch-specific values above apply. After the first
+staging build, the migration step of its build log must name `PostgreSQL database "smegear_staging"`; if
+it names any other database, stop and fix the variables before going further.
+
+### 14.4 The address
+
+**Settings → Domains → Add** `staging.smegear.com`, and in its settings connect it to the **Preview**
+environment and the **staging** Git branch. Vercel shows a DNS record (a CNAME for `staging`); add it where
+your DNS is managed, the same place as the email records. It doesn't affect the website or email.
+
+### 14.5 First deployment
+
+Push to `staging` (or **Deployments → Redeploy** the latest staging build). The build log shows the
+migrations, the seed and the super admin step, exactly as for production (13.5). Open the set-password
+email, which starts with `[Staging]`, and sign in at `https://staging.smegear.com/admin/login`. Invite the
+staff who will take part in the test.
+
+Scheduled jobs only run for production on Vercel, so staging's expired files and old emails are not
+cleaned up automatically. That doesn't matter for test data; you can run a job by hand with the staging
+`CRON_SECRET` if you want to:
+
+```bash
+curl -H "Authorization: Bearer <staging CRON_SECRET>" https://staging.smegear.com/api/cron/purge-expired
+```
+
+### 14.6 The partner's test key
+
+In the staging portal, **API keys → Issue a key** for the partner, with the scopes they will have in
+production and their test servers' IP addresses. Send them, over a secure channel:
+
+- The key (shown once; it only works on staging).
+- Base URL `https://staging.smegear.com/api/v1`, and the reference at `https://staging.smegear.com/api/docs`.
+- A reminder to use made-up people only: invented names, their own test mailbox as the applicant email, and
+  dummy identity numbers. Every email staging sends really is delivered.
+
+Their calls appear on the partner's page in **API keys → Activity, files and applications**, with the reason
+for every failure.
+
+### 14.7 The acceptance run
+
+| Step | Who | What | They should see |
+| --- | --- | --- | --- |
+| 1 | Partner | Uploads the documents (`POST /uploads`), then `POST /registrations` with `submit: true` and an `Idempotency-Key` | `201`, status `SUBMITTED`. Retrying with the same key returns the same application |
+| 2 | Staff | Opens it (Applications, channel API partner), moves it to **Under review**, then **Action required**, ticking one document and one answer to correct | Partner: status `ACTION_REQUIRED`; `GET /registrations/{id}` lists the correction request |
+| 3 | Partner | `GET /registrations/{id}/draft`, uploads a new file with `POST /registrations/{id}/documents`, `PUT …/draft`, `POST …/submit` with the current `version` | Status `RESUBMITTED` |
+| 4 | Staff | **Under review → Approved**. Under **Issued documents**, attaches a test **CAC certificate** and **Status report** (any PDF marked "TEST") | Partner: status `APPROVED` |
+| 5 | Staff | **Completed**, entering a test BN number such as `BN0000001` | Applicant email `[Staging] … Completed` with the number |
+| 6 | Partner | `GET /registrations/{id}`, then `GET /registrations/{id}/documents?source=issued`, then each `downloadUrl` | `registrationNumber` set; two documents, `documentType` `cac_certificate` and `status_report`, `source` `issued`; downloads work |
+
+Afterwards, compare notes using the request ids from the partner's activity page.
+

@@ -108,7 +108,7 @@ export function IssueKeyDialog({ clients }: { clients: { id: string; name: strin
                 {copied ? "Copied" : "Copy"}
               </Button>
             </div>
-            <p className="text-sm text-slate-600">Send it to the partner over a secure channel. Partners pass it in the X-API-Key header, never in a URL.</p>
+            <p className="text-sm text-slate-600">Send it to the partner over a secure channel. Partners send it as <code className="font-mono text-xs">Authorization: Bearer &lt;key&gt;</code>, never in a URL.</p>
             <DialogFooter>
               <DialogClose asChild>
                 <Button>Done</Button>

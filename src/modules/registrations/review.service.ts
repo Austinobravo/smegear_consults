@@ -78,7 +78,8 @@ export async function reviewDocument(
 ): Promise<{ ok: true; document: ReviewedDocument } | { ok: false; reason: "not_found" | "superseded" }> {
   const db = getDb();
   const document = await db.registrationDocument.findFirst({
-    where: { id: documentId, application: { deletedAt: null } },
+    // Reviewing applies to what the applicant sent; issued documents are our own.
+    where: { id: documentId, source: "APPLICANT", application: { deletedAt: null } },
     select: { id: true, applicationId: true, documentType: true, supersededById: true, application: { select: { reference: true } } },
   });
   if (!document) return { ok: false, reason: "not_found" };

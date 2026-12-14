@@ -87,6 +87,79 @@ export async function listApiClients({ page, pageSize }: { page: number; pageSiz
   };
 }
 
+/** One API partner's name, or null when it does not exist (or was deleted). */
+export async function getApiClientName(id: string): Promise<string | null> {
+  const row = await getDb().apiClient.findFirst({ where: { id, deletedAt: null }, select: { name: true } });
+  return row?.name ?? null;
+}
+
+/**
+ * What a partner has done, for staff following up: its keys, its applications
+ * by status, and the files it uploaded that are not part of an application yet
+ * (staged files expire and are deleted, so this is the only place staff see them).
+ * File names are only included when `withFileNames` (they can name a person).
+ */
+export async function apiClientOverview(id: string, { withFileNames }: { withFileNames: boolean }) {
+  const db = getDb();
+  const client = await db.apiClient.findFirst({
+    where: { id, deletedAt: null },
+    include: { keys: { orderBy: { createdAt: "desc" } } },
+  });
+  if (!client) return null;
+  const [byStatus, staged, stagedTotal] = await Promise.all([
+    db.registrationApplication.groupBy({ by: ["status"], where: { apiClientId: id, deletedAt: null }, _count: { _all: true } }),
+    db.upload.findMany({
+      where: { ownerApiClientId: id, status: "STAGED", deletedAt: null },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: 50,
+      select: {
+        id: true,
+        documentType: true,
+        detectedMime: true,
+        bytes: true,
+        originalFilename: true,
+        applicationId: true,
+        createdAt: true,
+        expiresAt: true,
+        application: { select: { reference: true } },
+      },
+    }),
+    db.upload.count({ where: { ownerApiClientId: id, status: "STAGED", deletedAt: null } }),
+  ]);
+  const applications = Object.fromEntries(APPLICATION_STATUSES.map((s) => [s, 0])) as Record<(typeof APPLICATION_STATUSES)[number], number>;
+  for (const row of byStatus) applications[row.status] = row._count._all;
+  return {
+    id: client.id,
+    name: client.name,
+    contactEmail: client.contactEmail,
+    isActive: client.isActive,
+    createdAt: client.createdAt.toISOString(),
+    keys: client.keys.map((k) => ({
+      id: k.id,
+      name: k.name,
+      display: maskApiKey(k.prefix),
+      expiresAt: k.expiresAt?.toISOString() ?? null,
+      revokedAt: k.revokedAt?.toISOString() ?? null,
+      lastUsedAt: k.lastUsedAt?.toISOString() ?? null,
+      usageCount: Number(k.usageCount),
+    })),
+    applications,
+    applicationTotal: Object.values(applications).reduce((sum, n) => sum + n, 0),
+    stagedFiles: staged.map((u) => ({
+      id: u.id,
+      documentType: u.documentType,
+      mime: u.detectedMime,
+      bytes: u.bytes,
+      filename: withFileNames ? u.originalFilename : null,
+      applicationReference: u.application?.reference ?? null,
+      applicationId: u.applicationId,
+      createdAt: u.createdAt.toISOString(),
+      expiresAt: u.expiresAt?.toISOString() ?? null,
+    })),
+    stagedTotal,
+  };
+}
+
 /** Counts for the dashboard: by status, by service, and submissions per day over the last 30 days. */
 export async function analyticsSummary(now = new Date()) {
   const db = getDb();

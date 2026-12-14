@@ -10,6 +10,7 @@ import { consumeRateLimit, RATE_LIMITS } from "@/lib/rate-limit";
 import type { Permission } from "@/lib/rbac/permissions";
 import { type RequestMeta, requestMetaFromHeaders } from "@/lib/security/request-meta";
 import { type ApiScope, authenticateApiKey, QUERY_KEY_PARAMS } from "@/modules/api-keys/api-keys.service";
+import { loggablePath, recordApiRequest } from "@/modules/api-keys/request-log";
 import type { RegistrationActor } from "@/modules/registrations/actor";
 
 import { ApiError } from "./errors";
@@ -70,10 +71,14 @@ export function registrationActor(actor: ApiActor): RegistrationActor {
   }
 }
 
+/** The API key behind a request, once recognised; filled in by resolveActor for the request log. */
+type KeyTrace = { key?: { clientId: string; keyId: string } };
+
 async function resolveActor(
   request: Request,
   config: RouteConfig,
   meta: RequestMeta,
+  trace: KeyTrace,
 ): Promise<{ actor: ApiActor; headers: Record<string, string> }> {
   const allowed = config.auth as readonly ActorKind[];
   const url = new URL(request.url);
@@ -87,6 +92,7 @@ async function resolveActor(
       throw new ApiError(403, "API_KEY_NOT_ALLOWED", "API keys cannot be used for this endpoint.");
     }
     const result = await authenticateApiKey(request, meta);
+    trace.key = result.ok ? { clientId: result.actor.clientId, keyId: result.actor.keyId } : result.key;
     if (!result.ok) {
       const [status, code, message] = API_KEY_FAILURES[result.failure];
       throw new ApiError(status, code, message, {
@@ -146,6 +152,33 @@ function errorResponse(requestId: string, error: unknown): Response {
   return failure(requestId, 500, "INTERNAL_ERROR", "Something went wrong. Please try again.");
 }
 
+type Failure = { code: string | null; fields: string[] };
+
+const fieldPaths = (errors: unknown): string[] =>
+  Array.isArray(errors) ? errors.map((e: unknown) => (e && typeof e === "object" && "path" in e ? String(e.path) : "")).filter(Boolean) : [];
+
+/** The code and field paths of an error envelope a handler returned without throwing (for example an idempotent replay). */
+async function failureFromBody(response: Response): Promise<Failure> {
+  try {
+    const body: unknown = await response.clone().json();
+    if (!body || typeof body !== "object") return { code: null, fields: [] };
+    const code = "code" in body && typeof body.code === "string" ? body.code.slice(0, 64) : null;
+    return { code, fields: fieldPaths("errors" in body ? body.errors : undefined) };
+  } catch {
+    return { code: null, fields: [] };
+  }
+}
+
+/** The stable code (and invalid field paths) a failed request answered with, as the caller saw it. */
+function failureOf(error: unknown): Failure {
+  if (error instanceof ApiError) return { code: error.code, fields: fieldPaths(error.options.errors) };
+  if (error instanceof Prisma.PrismaClientKnownRequestError) {
+    if (error.code === "P2002") return { code: "CONFLICT", fields: [] };
+    if (error.code === "P2025") return { code: "NOT_FOUND", fields: [] };
+  }
+  return { code: "INTERNAL_ERROR", fields: [] };
+}
+
 /**
  * Wraps an API route handler: request id, authentication (API key or session),
  * scope and permission checks, CSRF origin check for cookie sessions, and error
@@ -156,8 +189,11 @@ export function defineRoute<const C extends RouteConfig>(
   handler: (ctx: RouteContext<ParamsFor<C>, ActorFor<C>>) => Promise<Response>,
 ) {
   return async (request: Request, routeContext?: { params: Promise<Record<string, string | string[]>> }): Promise<Response> => {
+    const startedAt = performance.now();
     const requestId = requestIdFrom(request);
     const meta = requestMetaFromHeaders(request.headers);
+    const trace: KeyTrace = {};
+    let failed: Failure | null = null;
     let extraHeaders: Record<string, string> = {};
     let response: Response;
     try {
@@ -169,13 +205,14 @@ export function defineRoute<const C extends RouteConfig>(
       }
       let actor: ApiActor | null = null;
       if (config.auth !== "public") {
-        const resolved = await resolveActor(request, config, meta);
+        const resolved = await resolveActor(request, config, meta, trace);
         actor = resolved.actor;
         extraHeaders = resolved.headers;
       }
       response = await handler({ request, requestId, meta, params, actor: actor as ActorFor<C> });
     } catch (error) {
       response = errorResponse(requestId, error);
+      failed = failureOf(error);
     }
     for (const [name, value] of Object.entries(extraHeaders)) {
       try {
@@ -183,6 +220,20 @@ export function defineRoute<const C extends RouteConfig>(
       } catch {
         // Immutable headers (redirect responses): the extra header is informational only.
       }
+    }
+    if (trace.key) {
+      const outcome = response.status >= 400 ? (failed ?? (await failureFromBody(response))) : { code: null, fields: [] };
+      await recordApiRequest({
+        apiClientId: trace.key.clientId,
+        apiKeyId: trace.key.keyId,
+        method: request.method,
+        path: loggablePath(request.url),
+        status: response.status,
+        errorCode: outcome.code,
+        errorFields: outcome.fields,
+        requestId,
+        durationMs: performance.now() - startedAt,
+      });
     }
     return response;
   };

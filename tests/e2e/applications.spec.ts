@@ -10,7 +10,8 @@ test.beforeEach(async ({ context }) => watchCsp(context));
 
 test.describe("customer applications", () => {
   test("apply with an upload, get a correction request, correct and resubmit", async ({ page, browser }, testInfo) => {
-    test.setTimeout(180_000);
+    // The whole journey, from sign-up to the issued document.
+    test.setTimeout(240_000);
     const baseURL = testInfo.project.use.baseURL!;
     const email = `e2e.apply.${testInfo.project.name}.${Date.now()}@smegear.test`;
     await registerAndSignIn(page, email);
@@ -114,10 +115,25 @@ test.describe("customer applications", () => {
       await portal.getByLabel("Message to the applicant").fill("All checks passed.");
     });
     await expect(portal.getByText("Approved").first()).toBeVisible();
+
+    // Staff attach the document we issue, then complete with the number the agency assigned.
+    await portal.getByRole("combobox", { name: "Document", exact: true }).selectOption("trademark_acknowledgement");
+    await portal.locator('input[type="file"][name="file"]').setInputFiles(pdf("acknowledgement.pdf"));
+    await portal.getByRole("button", { name: "Attach document" }).click();
+    await expect(portal.getByRole("link", { name: "Open Acknowledgement / acceptance letter" })).toBeVisible(SLOW);
+    await changeStatus(portal, "Completed", async () => {
+      await portal.getByRole("textbox", { name: "Trademark application number" }).fill("ng/tm/o/2026/00042");
+    });
+    await expect(portal.getByText("NG/TM/O/2026/00042").first()).toBeVisible(SLOW);
+    await expectAccessible(portal);
     await staff.context.close();
 
     await page.goto(`/account/applications/${applicationId}`);
     await expect(page.getByText("All checks passed.").first()).toBeVisible();
+    const result = page.getByRole("region", { name: "Your registration" });
+    await expect(result.getByText("NG/TM/O/2026/00042")).toBeVisible();
+    await expect(result.getByRole("link", { name: "Download Acknowledgement / acceptance letter" })).toBeVisible();
+    await expectAccessible(page);
 
     // The document opens through a signed, expiring link.
     const download = await page.request.get(`/api/v1/documents/${await documentId(page)}/download`, { maxRedirects: 0 });

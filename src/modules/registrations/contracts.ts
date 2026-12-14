@@ -80,6 +80,13 @@ export const staffUpdateBody = z
       .max(50)
       .optional()
       .meta({ description: "With ACTION_REQUIRED: the fields (by path) and document types to correct. `reason` is required then." }),
+    registrationNumber: z
+      .string()
+      .trim()
+      .min(2)
+      .max(40)
+      .optional()
+      .meta({ description: "Required with COMPLETED: the number the agency assigned (BN, RC, IT, …).", example: "BN1234567" }),
   })
   .meta({ id: "StaffUpdateRequest" });
 
@@ -100,6 +107,18 @@ export const listQuery = z.strictObject({
 });
 
 export const idParams = z.object({ id: z.uuid().meta({ description: "Application id." }) });
+export const issuedDocumentParams = idParams.extend({ documentId: z.uuid().meta({ description: "Issued document id." }) });
+
+/** `source=issued` lists only what SME GEAR delivered on completion. */
+export const documentsQuery = z.strictObject({
+  source: z.enum(["applicant", "issued"]).optional().meta({ description: "Only the applicant's documents, or only those SME GEAR issued." }),
+});
+
+export const registrationNumberBody = z
+  .strictObject({
+    registrationNumber: z.string().trim().min(2).max(40).meta({ description: "As the agency wrote it, e.g. BN1234567 or RC1234567.", example: "BN1234567" }),
+  })
+  .meta({ id: "RegistrationNumberRequest" });
 
 // ─── Responses ───────────────────────────────────────────────────────────────
 
@@ -120,6 +139,10 @@ export const applicationSummary = z
     submittedAt: nullableTimestamp,
     decidedAt: nullableTimestamp,
     completedAt: nullableTimestamp,
+    registrationNumber: z
+      .string()
+      .nullable()
+      .meta({ description: "The number the agency assigned (BN, RC, IT, …). Set when the registration is completed.", example: "BN1234567" }),
   })
   .meta({ id: "ApplicationSummary" });
 
@@ -230,7 +253,10 @@ export const applicationDetail = applicationSummary
 export const registrationDocument = z
   .strictObject({
     id: z.uuid(),
-    documentType: z.string(),
+    documentType: z.string().meta({ description: "For applicant documents, a type from the service form; for issued documents, e.g. cac_certificate or status_report." }),
+    source: z
+      .enum(["applicant", "issued"])
+      .meta({ description: "`applicant`: sent with the application. `issued`: the result SME GEAR delivers on completion (certificates, status report)." }),
     filename: z.string(),
     mime: z.string(),
     bytes: z.number().int(),
@@ -313,7 +339,16 @@ export const staffApplicationSummary = applicationSummary
   })
   .meta({ id: "StaffApplicationSummary" });
 
-export const exportQuery = listQuery.omit({ page: true, pageSize: true });
+export const APPLICATION_CHANNELS = ["customer", "partner", "staff"] as const;
+export type ApplicationChannel = (typeof APPLICATION_CHANNELS)[number];
+
+/** Staff lists also filter by who started the application, and by API partner. */
+export const staffListQuery = listQuery.extend({
+  channel: z.enum(APPLICATION_CHANNELS).optional().meta({ description: "Who started it: the customer, an API partner, or staff." }),
+  partner: z.uuid("Invalid partner id.").optional().meta({ description: "Only applications created by this API partner (an API client id)." }),
+});
+
+export const exportQuery = staffListQuery.omit({ page: true, pageSize: true });
 
 export const noteBody = z.strictObject({ body: z.string().trim().min(1).max(4000) }).meta({ id: "NoteRequest" });
 export const noteSchema = z

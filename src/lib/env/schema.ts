@@ -64,6 +64,8 @@ export const envSchema = z
 
     // Application
     APP_BASE_URL: z.url(),
+    /** `staging` labels the site and every email as a test environment and stops search engines indexing it. */
+    APP_ENVIRONMENT: z.enum(["production", "staging"]).default("production"),
     NEXTAUTH_URL: z.url().optional(),
 
     // Database

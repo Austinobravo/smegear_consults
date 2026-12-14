@@ -1,4 +1,4 @@
-import { Download, FilePlus2, Inbox, Search } from "lucide-react";
+import { Download, FilePlus2, Inbox, Search, X } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
@@ -12,7 +12,8 @@ import { Input, Select } from "@/components/ui/input";
 import { EmptyState, Skeleton } from "@/components/ui/states";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { requireAdmin } from "@/lib/auth/session";
-import { listQuery } from "@/modules/registrations/contracts";
+import { getApiClientName } from "@/modules/administration/admin-api.service";
+import { APPLICATION_CHANNELS, staffListQuery } from "@/modules/registrations/contracts";
 import { listStaffApplications } from "@/modules/registrations/queries";
 import { serviceCatalogue } from "@/registration-engine/catalogue";
 import { APPLICATION_STATUSES, STATUS_META } from "@/registration-engine/status";
@@ -30,14 +31,15 @@ const SORTS = [
 async function Applications({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const [admin, query] = await Promise.all([requireAdmin(), searchParams]);
   if (!admin.permissions.has("registrations.read")) return <NoAccess what="applications" />;
-  const parsed = listQuery.safeParse(query);
-  const filters = parsed.success ? parsed.data : listQuery.parse({});
+  const parsed = staffListQuery.safeParse(query);
+  const filters = parsed.success ? parsed.data : staffListQuery.parse({});
   const result = await listStaffApplications({
     ...filters,
     createdFrom: filters.createdFrom ? new Date(`${filters.createdFrom}T00:00:00Z`) : undefined,
     createdTo: filters.createdTo ? new Date(`${filters.createdTo}T00:00:00Z`) : undefined,
   });
   const selectedStatuses = filters.status ?? [];
+  const partnerName = filters.partner ? ((await getApiClientName(filters.partner)) ?? "Unknown partner") : null;
   const exportHref = withQuery("/api/v1/admin/registrations/export", query, { page: undefined, pageSize: undefined });
 
   return (
@@ -102,6 +104,17 @@ async function Applications({ searchParams }: { searchParams: Promise<SearchPara
           Created before
           <Input name="createdTo" type="date" defaultValue={filters.createdTo ?? ""} />
         </label>
+        <label className="flex flex-col gap-1 text-sm font-medium text-slate-700">
+          Channel
+          <Select name="channel" defaultValue={filters.channel ?? ""}>
+            <option value="">Any channel</option>
+            {APPLICATION_CHANNELS.map((channel) => (
+              <option key={channel} value={channel}>
+                {CHANNEL_LABELS[channel]}
+              </option>
+            ))}
+          </Select>
+        </label>
         <label className="flex flex-col gap-1 text-sm font-medium text-slate-700 sm:col-span-2 lg:col-span-2">
           Sort
           <Select name="sort" defaultValue={filters.sort}>
@@ -112,7 +125,18 @@ async function Applications({ searchParams }: { searchParams: Promise<SearchPara
             ))}
           </Select>
         </label>
-        <div className="flex items-end gap-2 sm:col-span-2 lg:col-span-4 lg:justify-end">
+        {filters.partner ? <input type="hidden" name="partner" value={filters.partner} /> : null}
+        <div className="flex flex-wrap items-end gap-2 sm:col-span-2 lg:col-span-3 lg:justify-end">
+          {partnerName ? (
+            <Link
+              href={withQuery("/admin/applications", query, { partner: undefined, page: undefined })}
+              className="mr-auto inline-flex items-center gap-1.5 self-center rounded-full bg-brand-50 px-3 py-1 text-sm font-medium text-brand-800 ring-1 ring-brand-200 hover:bg-brand-100"
+              aria-label={`Remove the partner filter (${partnerName})`}
+            >
+              Partner: {partnerName}
+              <X aria-hidden="true" className="size-3.5" />
+            </Link>
+          ) : null}
           <Button type="submit">
             <Search aria-hidden="true" />
             Apply filters

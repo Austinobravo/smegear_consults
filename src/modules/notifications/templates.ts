@@ -23,7 +23,13 @@ const applicationBase = { name, reference, serviceName, audience };
 
 export const TEMPLATE_PAYLOADS = {
   "application.submitted": z.strictObject({ ...applicationBase, resubmitted: z.boolean().default(false) }),
-  "application.status_changed": z.strictObject({ ...applicationBase, status: z.enum(APPLICATION_STATUSES), reason: staffText }),
+  "application.status_changed": z.strictObject({
+    ...applicationBase,
+    status: z.enum(APPLICATION_STATUSES),
+    reason: staffText,
+    /** On completion: the number the agency assigned (public on the agency's register, not personal data). */
+    registrationNumber: z.string().max(40).optional(),
+  }),
   "application.action_required": z.strictObject({ ...applicationBase, reason: staffText }),
   "application.approved": z.strictObject({ ...applicationBase, reason: staffText }),
   "application.rejected": z.strictObject({ ...applicationBase, reason: staffText }),
@@ -87,7 +93,7 @@ const para = (value: string) => ({ html: `<p>${escapeHtml(value)}</p>`, text: `\
 
 const STATUS_SENTENCES: Partial<Record<(typeof APPLICATION_STATUSES)[number], string>> = {
   UNDER_REVIEW: "Our team has started reviewing your application. We will contact you if we need anything else.",
-  COMPLETED: "Your registration is complete. Your certificates and documents are ready in your account or will be delivered as agreed.",
+  COMPLETED: "Your registration is complete.",
   CANCELLED: "Your application has been cancelled. If this was not expected, please contact us.",
   RESUBMITTED: "We have received your corrections and will review them shortly.",
 };
@@ -111,6 +117,16 @@ const RENDERERS: { [T in TemplateName]: (payload: z.output<(typeof TEMPLATE_PAYL
       { html: `<p>${escapeHtml(greeting(p.name))}</p>`, text: greeting(p.name) },
       para(`The status of your ${p.serviceName} application (${p.reference}) is now: ${STATUS_META[p.status].label}.`),
       para(STATUS_SENTENCES[p.status] ?? STATUS_META[p.status].description),
+      ...(p.registrationNumber ? [para(`Registration number: ${p.registrationNumber}`)] : []),
+      ...(p.status === "COMPLETED"
+        ? [
+            para(
+              p.audience === "account"
+                ? "You can download your certificate and other documents from your account."
+                : "Your certificate and other documents will be sent to you by our team, or by the partner you applied through.",
+            ),
+          ]
+        : []),
       reasonBlock("Message from our team", p.reason),
       nextStep(p.audience, urls, "View your application"),
     ]),

@@ -17,6 +17,9 @@ export type CorrectionTargets = {
   documents: { type: string; label: string }[];
 };
 
+/** What completing needs: the agency's number, and whether anything was attached for the applicant yet. */
+export type CompletionInfo = { numberLabel: string; numberExample: string; issuedCount: number };
+
 type Picked = Record<string, { kind: "FIELD" | "DOCUMENT"; target: string; note: string }>;
 
 const NEEDS_REASON: readonly ApplicationStatus[] = ["ACTION_REQUIRED", "REJECTED"];
@@ -28,17 +31,20 @@ export function StatusPanel({
   status,
   next,
   targets,
+  completion,
 }: {
   applicationId: string;
   version: number;
   status: ApplicationStatus;
   next: readonly ApplicationStatus[];
   targets: CorrectionTargets;
+  completion: CompletionInfo;
 }) {
   const router = useRouter();
   const [to, setTo] = useState<ApplicationStatus | "">("");
   const [reason, setReason] = useState("");
   const [internalNote, setInternalNote] = useState("");
+  const [registrationNumber, setRegistrationNumber] = useState("");
   const [picked, setPicked] = useState<Picked>({});
   const [filter, setFilter] = useState("");
   const [busy, setBusy] = useState(false);
@@ -71,6 +77,10 @@ export function StatusPanel({
       setFieldErrors({ reason: to === "ACTION_REQUIRED" ? "Tell the applicant what to correct." : "Tell the applicant why." });
       return;
     }
+    if (to === "COMPLETED" && !registrationNumber.trim()) {
+      setFieldErrors({ registrationNumber: `Enter the ${completion.numberLabel}, for example ${completion.numberExample}.` });
+      return;
+    }
     setBusy(true);
     const corrections = to === "ACTION_REQUIRED" ? Object.values(picked).map((p) => ({ kind: p.kind, target: p.target, ...(p.note.trim() ? { note: p.note.trim() } : {}) })) : undefined;
     const result = await send<{ version: number; status: ApplicationStatus }>("PATCH", `/api/v1/registrations/${applicationId}`, {
@@ -79,6 +89,7 @@ export function StatusPanel({
       ...(reason.trim() ? { reason: reason.trim() } : {}),
       ...(internalNote.trim() ? { internalNote: internalNote.trim() } : {}),
       ...(corrections?.length ? { corrections } : {}),
+      ...(to === "COMPLETED" ? { registrationNumber: registrationNumber.trim() } : {}),
     });
     setBusy(false);
     if (!result.ok) {
@@ -90,6 +101,7 @@ export function StatusPanel({
     setTo("");
     setReason("");
     setInternalNote("");
+    setRegistrationNumber("");
     setPicked({});
     router.refresh();
   }
@@ -112,6 +124,27 @@ export function StatusPanel({
 
       {to ? (
         <>
+          {to === "COMPLETED" ? (
+            <>
+              <Field
+                id="status-registration-number"
+                label={completion.numberLabel}
+                description="Emailed to the applicant and shown to them and to any partner who applied."
+                example={completion.numberExample}
+                required
+                error={fieldErrors.registrationNumber}
+              >
+                {(control) => (
+                  <Input {...control} maxLength={40} autoComplete="off" value={registrationNumber} onChange={(event) => setRegistrationNumber(event.target.value)} />
+                )}
+              </Field>
+              {completion.issuedCount === 0 ? (
+                <Alert variant="warning" title="No issued documents attached">
+                  The applicant will have nothing to download. Attach the certificate under Issued documents first, unless it is being delivered another way.
+                </Alert>
+              ) : null}
+            </>
+          ) : null}
           <Field
             id="status-reason"
             label="Message to the applicant"

@@ -13,7 +13,7 @@ export type ApplicationEvent =
   /** Submitted, or resubmitted after corrections. `channel` says who sent it. */
   | { kind: "submitted"; resubmitted: boolean; channel: "customer" | "partner" | "staff" }
   /** Any other status change; `reason` is the wording shown to the applicant. */
-  | { kind: "status"; status: ApplicationStatus; reason?: string | null }
+  | { kind: "status"; status: ApplicationStatus; reason?: string | null; registrationNumber?: string | null }
   /** Staff created the application on the applicant's behalf (also sent when staff submit it). */
   | { kind: "created_by_staff" };
 
@@ -118,7 +118,7 @@ export async function queueApplicationEmails(tx: Tx, applicationId: string, even
       const reason = event.reason?.trim() || undefined;
       const template = STATUS_TEMPLATES[event.status];
       if (template) toApplicant(template, { reason });
-      else toApplicant("application.status_changed", { status: event.status, reason });
+      else toApplicant("application.status_changed", { status: event.status, reason, ...(event.registrationNumber ? { registrationNumber: event.registrationNumber } : {}) });
       break;
     }
     case "created_by_staff":

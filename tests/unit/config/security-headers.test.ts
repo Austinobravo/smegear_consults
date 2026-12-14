@@ -38,6 +38,12 @@ describe("security headers", () => {
     });
     expect(global["Strict-Transport-Security"]).toMatch(/max-age=\d{8,}/);
     expect(global["Permissions-Policy"]).toContain("camera=()");
+    expect(global["X-Robots-Tag"]).toBeUndefined();
+  });
+
+  it("tells search engines not to index a staging copy", () => {
+    const global = Object.fromEntries(securityHeaders({ development: false, staging: true })[0]!.headers.map((h) => [h.key, h.value]));
+    expect(global["X-Robots-Tag"]).toBe("noindex, nofollow");
   });
 });
 

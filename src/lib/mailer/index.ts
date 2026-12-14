@@ -88,7 +88,9 @@ function transport(): MailTransport {
 export async function sendMail(message: MailMessage): Promise<{ messageId?: string }> {
   const env = getEnv();
   const fromAddress = env.MAIL_FROM ?? "no-reply@localhost";
-  return transport().send({ ...message, from: `"${env.MAIL_FROM_NAME.replace(/"/g, "")}" <${fromAddress}>` });
+  // A staging copy of the site says so in every subject line, so nobody mistakes a test for a real registration.
+  const subject = env.APP_ENVIRONMENT === "staging" ? `[Staging] ${message.subject}` : message.subject;
+  return transport().send({ ...message, subject, from: `"${env.MAIL_FROM_NAME.replace(/"/g, "")}" <${fromAddress}>` });
 }
 
 // ─── Failure handling ────────────────────────────────────────────────────────

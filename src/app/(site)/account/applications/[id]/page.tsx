@@ -1,4 +1,4 @@
-import { ArrowLeft, Download, FileText, History, Pencil, TriangleAlert, Users } from "lucide-react";
+import { ArrowLeft, Award, Download, FileText, History, Pencil, TriangleAlert, Users } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -20,6 +20,7 @@ import { getApplication, listDocuments, listHistory } from "@/modules/registrati
 import { markApplicationNoticesRead } from "@/modules/registrations/portal";
 import type { ServiceSlug } from "@/registration-engine/catalogue";
 import { getServiceDefinition } from "@/registration-engine/definitions";
+import { ISSUED_OUTPUTS, issuedDocumentLabel } from "@/registration-engine/issued";
 import { documentLabel } from "@/registration-engine/labels";
 import { canTransition, STATUS_META } from "@/registration-engine/status";
 
@@ -41,11 +42,14 @@ async function ApplicationContent({
   const customer = await requireCustomer(`/account/applications/${id}`);
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
   const scope = { kind: "owner" as const, actor: { type: "USER" as const, id: customer.userId } };
-  const [application, history, documents] = await Promise.all([getApplication(scope, id), listHistory(scope, id), listDocuments(scope, id)]);
-  if (!application || !history || !documents) notFound();
+  const [application, history, allDocuments] = await Promise.all([getApplication(scope, id), listHistory(scope, id), listDocuments(scope, id)]);
+  if (!application || !history || !allDocuments) notFound();
+  const slug = application.service.slug as ServiceSlug;
+  const documents = allDocuments.filter((d) => d.source === "applicant");
+  const issued = allDocuments.filter((d) => d.source === "issued");
   await markApplicationNoticesRead(customer.userId, id);
 
-  const definition = getServiceDefinition(application.service.slug as ServiceSlug);
+  const definition = getServiceDefinition(slug);
   const openCorrection = application.corrections.find((c) => c.status === "OPEN");
   const editable = application.status === "DRAFT" || application.status === "ACTION_REQUIRED";
   const cancellable = canTransition(application.status, "CANCELLED");
@@ -118,11 +122,52 @@ async function ApplicationContent({
 
       <div className="grid gap-8 lg:grid-cols-[3fr_2fr]">
         <div className="flex flex-col gap-6">
+          {application.registrationNumber || issued.length > 0 ? (
+            <Reveal y={16}>
+              <section aria-labelledby="registration-result" className="rounded-2xl border-2 border-emerald-300 bg-emerald-50 p-5">
+                <h2 id="registration-result" className="flex items-center gap-2 text-lg font-bold text-emerald-900">
+                  <Award aria-hidden="true" className="size-5" />
+                  Your registration
+                </h2>
+                {application.registrationNumber ? (
+                  <p className="mt-2 text-emerald-950">
+                    {ISSUED_OUTPUTS[slug].numberLabel}: <span className="font-mono text-lg font-bold">{application.registrationNumber}</span>
+                  </p>
+                ) : null}
+                {issued.length > 0 ? (
+                  <ul className="mt-3 flex flex-col gap-2">
+                    {issued.map((doc) => {
+                      const label = issuedDocumentLabel(slug, doc.documentType);
+                      return (
+                        <li key={doc.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-white px-3 py-2 ring-1 ring-emerald-200">
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold text-slate-900">{label}</p>
+                            <p className="truncate text-xs text-slate-500">
+                              {doc.filename} · {formatBytes(doc.bytes)}
+                            </p>
+                          </div>
+                          <Button asChild size="sm">
+                            <a href={doc.downloadUrl} rel="noopener">
+                              <Download aria-hidden="true" />
+                              Download<span className="sr-only"> {label}</span>
+                            </a>
+                          </Button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : (
+                  <p className="mt-2 text-sm text-emerald-950">Your documents will appear here as soon as our team attaches them.</p>
+                )}
+              </section>
+            </Reveal>
+          ) : null}
+
           <Card>
             <CardContent className="flex flex-col gap-4">
               <h2 className="flex items-center gap-2 text-lg font-bold">
                 <FileText aria-hidden="true" className="size-5 text-brand-600" />
-                Documents
+                {issued.length > 0 ? "Documents you sent" : "Documents"}
               </h2>
               {documents.length === 0 ? (
                 <p className="text-sm text-slate-600">

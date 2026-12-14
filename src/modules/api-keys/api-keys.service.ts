@@ -122,7 +122,13 @@ export type ApiKeyFailure =
 
 export type ApiKeyAuthResult =
   | { ok: true; actor: ApiKeyActor; rateLimit: { remaining: number } }
-  | { ok: false; failure: ApiKeyFailure; retryAfterSeconds?: number };
+  | {
+      ok: false;
+      failure: ApiKeyFailure;
+      retryAfterSeconds?: number;
+      /** Set once the key itself was recognised (revoked, expired, wrong IP, rate limited…), for the request log. */
+      key?: { clientId: string; keyId: string };
+    };
 
 export async function authenticateApiKey(
   request: { headers: Headers; url: string },
@@ -147,7 +153,7 @@ export async function authenticateApiKey(
 
   const fail = async (failure: ApiKeyFailure) => {
     await recordAudit({ actorType: "API_CLIENT", actorId: key.apiClientId, action: `api_key.rejected.${failure}`, entityType: "ApiKey", entityId: key.id, meta });
-    return { ok: false as const, failure };
+    return { ok: false as const, failure, key: { clientId: key.apiClientId, keyId: key.id } };
   };
   if (key.revokedAt) return fail("revoked");
   if (key.expiresAt && key.expiresAt.getTime() <= Date.now()) return fail("expired");
@@ -155,7 +161,9 @@ export async function authenticateApiKey(
   if (!ipAllowed(meta.ip, key.ipAllowlist)) return fail("ip_not_allowed");
 
   const limit = await consumeRateLimit(`api-key:${key.id}`, { limit: key.rateLimitPerMinute, windowSeconds: 60 });
-  if (!limit.allowed) return { ok: false, failure: "rate_limited", retryAfterSeconds: limit.retryAfterSeconds };
+  if (!limit.allowed) {
+    return { ok: false, failure: "rate_limited", retryAfterSeconds: limit.retryAfterSeconds, key: { clientId: key.apiClientId, keyId: key.id } };
+  }
 
   await db.apiKey.update({
     where: { id: key.id },

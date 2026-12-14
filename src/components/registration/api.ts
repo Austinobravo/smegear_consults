@@ -17,14 +17,16 @@ const NETWORK_FAILURE: ApiFailure = {
   errors: [],
 };
 
-/** One JSON call to the API; shared by the applicant form and the staff portal. */
+/** One JSON call to the API (or a multipart one, given FormData); shared by the applicant form and the staff portal. */
 export async function send<T>(method: string, url: string, body?: unknown): Promise<ApiResult<T>> {
   try {
+    const multipart = body instanceof FormData;
     const response = await fetch(url, {
       method,
       credentials: "same-origin",
-      headers: body === undefined ? {} : { "content-type": "application/json" },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      // The browser sets the multipart boundary itself.
+      headers: body === undefined || multipart ? {} : { "content-type": "application/json" },
+      body: body === undefined ? undefined : multipart ? body : JSON.stringify(body),
     });
     if (response.status === 204) return { ok: true, data: undefined as T };
     const json = (await response.json().catch(() => null)) as {

@@ -7,6 +7,7 @@ import { getDb } from "@/lib/db/client";
  * useful. Expired or revoked sessions and used or expired one-time tokens are
  * kept for 30 days (to investigate an incident), then deleted. Idempotency
  * records go when they expire, and rate-limit counters a day after last use.
+ * The API request log (what partners called, never what they sent) is kept for 30 days.
  * Audit logs are never purged here: they are append-only by database trigger.
  */
 
@@ -20,6 +21,7 @@ export type PurgeSummary = {
   passwordLinks: number;
   idempotencyRecords: number;
   rateLimitBuckets: number;
+  apiRequestLogs: number;
 };
 
 export async function purgeExpiredRecords(now = new Date()): Promise<PurgeSummary> {
@@ -28,7 +30,7 @@ export async function purgeExpiredRecords(now = new Date()): Promise<PurgeSummar
   const stale = { OR: [{ expiresAt: { lt: cutoff } }, { revokedAt: { lt: cutoff } }] };
   const usedOrExpired = { OR: [{ expiresAt: { lt: cutoff } }, { consumedAt: { lt: cutoff } }] };
 
-  const [customerSessions, staffSessions, verificationTokens, loginChallenges, passwordLinks, idempotencyRecords, rateLimitBuckets] = await Promise.all([
+  const [customerSessions, staffSessions, verificationTokens, loginChallenges, passwordLinks, idempotencyRecords, rateLimitBuckets, apiRequestLogs] = await Promise.all([
     db.userSession.deleteMany({ where: stale }),
     db.adminSession.deleteMany({ where: stale }),
     db.verificationToken.deleteMany({ where: usedOrExpired }),
@@ -36,6 +38,7 @@ export async function purgeExpiredRecords(now = new Date()): Promise<PurgeSummar
     db.adminPasswordToken.deleteMany({ where: usedOrExpired }),
     db.idempotencyRecord.deleteMany({ where: { expiresAt: { lt: now } } }),
     db.rateLimitBucket.deleteMany({ where: { updatedAt: { lt: new Date(now.getTime() - 86_400_000) } } }),
+    db.apiRequestLog.deleteMany({ where: { createdAt: { lt: cutoff } } }),
   ]);
   return {
     customerSessions: customerSessions.count,
@@ -45,5 +48,6 @@ export async function purgeExpiredRecords(now = new Date()): Promise<PurgeSummar
     passwordLinks: passwordLinks.count,
     idempotencyRecords: idempotencyRecords.count,
     rateLimitBuckets: rateLimitBuckets.count,
+    apiRequestLogs: apiRequestLogs.count,
   };
 }

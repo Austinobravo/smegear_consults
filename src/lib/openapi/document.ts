@@ -50,6 +50,10 @@ import {
   idParams,
   exportQuery,
   listQuery,
+  staffListQuery,
+  documentsQuery,
+  issuedDocumentParams,
+  registrationNumberBody,
   noteBody,
   noteSchema,
   registrationDocument,
@@ -63,6 +67,7 @@ import {
 } from "@/modules/registrations/contracts";
 import { exampleSubmission } from "@/modules/registrations/examples";
 import { serviceDetailSchema, serviceSchema, serviceUpdateBody, slugParams } from "@/modules/services/contracts";
+import { ISSUED_OUTPUTS } from "@/registration-engine/issued";
 import { documentIdParams, stagedUploadSchema, uploadFormSchema, uploadIdParams } from "@/modules/uploads/contracts";
 import { SERVICE_SLUGS, serviceCatalogue } from "@/registration-engine/catalogue";
 import { serviceDefinitions } from "@/registration-engine/definitions";
@@ -96,6 +101,16 @@ export type Operation = {
   errors: readonly number[];
   rateLimit?: string;
 };
+
+/** "cac-business-name → cac_certificate, status_report, other_document; …" for the descriptions. */
+const ISSUED_TYPES_TEXT = Object.entries(ISSUED_OUTPUTS)
+  .map(([slug, outputs]) => `${slug} → ${outputs.documents.map((d) => `\`${d.type}\``).join(", ")}`)
+  .join("; ");
+
+/** Shared by both upload operations: what a caller must know about size limits and retries. */
+const UPLOAD_NOTES =
+  "**Size:** one file per request, up to the configured limit (8 MB by default). Where the site runs on a host that caps request bodies (Vercel allows about 4.5 MB), keep each file under 4 MB; a larger request is refused before it reaches the API. " +
+  "**Retries:** uploads take no Idempotency-Key. A retried upload stores a second copy; only the ids you put in the answers are attached, unused copies expire at `expiresAt`, and you can remove them sooner with DELETE /uploads/{id}.";
 
 const ERROR_DESCRIPTIONS: Record<number, string> = {
   400: "Malformed request: empty body, invalid JSON, a missing or invalid Idempotency-Key, or an API key in the URL.",
@@ -245,7 +260,8 @@ export const OPERATIONS: readonly Operation[] = [
     path: "/registrations/{id}",
     tag: "Registrations",
     summary: "Change an application's status (staff only)",
-    description: "Customers and API clients receive 403. Allowed moves follow the status workflow; the version must match.",
+    description:
+      "Customers and API clients receive 403. Allowed moves follow the status workflow; the version must match. Moving to COMPLETED needs `registrationNumber`, which is emailed to the applicant and returned on the application from then on.",
     auth: ["admin"],
     permission: "registrations.transition",
     params: idParams,
@@ -330,10 +346,16 @@ export const OPERATIONS: readonly Operation[] = [
     path: "/registrations/{id}/documents",
     tag: "Documents",
     summary: "List an application's documents",
+    description: [
+      "The applicant's documents (`source: applicant`) and, once the registration is completed, the documents SME GEAR issued (`source: issued`).",
+      `Issued document types, by service: ${ISSUED_TYPES_TEXT}. A replaced issued document disappears from this list; the current one is always the only one of its type, except \`other_document\`.`,
+      "Download any document with its `downloadUrl`.",
+    ].join("\n\n"),
     auth: OWNER_OR_STAFF,
     scope: "REGISTRATIONS_READ",
     permission: "documents.read",
     params: idParams,
+    query: documentsQuery,
     success: { status: 200, description: "Current documents.", data: z.array(registrationDocument) },
     errors: [400, 401, 403, 404, 429],
   },
@@ -342,7 +364,7 @@ export const OPERATIONS: readonly Operation[] = [
     path: "/registrations/{id}/documents",
     tag: "Documents",
     summary: "Upload a document for a draft",
-    description: "Multipart upload of one file. Put the returned id in the draft's file field; it is attached on submission. The file's real format is checked from its contents.",
+    description: `Multipart upload of one file. Put the returned id in the draft's file field; it is attached on submission. The file's real format is checked from its contents. ${UPLOAD_NOTES}`,
     auth: OWNER_OR_CREATOR,
     scope: "UPLOADS_WRITE",
     permission: CREATOR_PERMISSION,
@@ -370,7 +392,7 @@ export const OPERATIONS: readonly Operation[] = [
     path: "/uploads",
     tag: "Documents",
     summary: "Upload a document",
-    description: "For files needed before an application exists (one-step POST /registrations). Prefer POST /registrations/{id}/documents for drafts.",
+    description: `For files needed before an application exists (one-step POST /registrations). Prefer POST /registrations/{id}/documents for drafts. ${UPLOAD_NOTES}`,
     auth: OWNER,
     scope: "UPLOADS_WRITE",
     body: { schema: uploadFormSchema(true), multipart: true },
@@ -423,8 +445,8 @@ export const OPERATIONS: readonly Operation[] = [
     summary: "List all applications",
     auth: ["admin"],
     permission: "registrations.read",
-    description: "`q` also searches the applicant's name and email and the business or trademark name.",
-    query: listQuery,
+    description: "`q` also searches the applicant's name and email and the business or trademark name. `channel` and `partner` narrow to who started the application.",
+    query: staffListQuery,
     success: { status: 200, description: "A page of applications.", data: staffApplicationSummary, list: true },
     errors: [401, 403, 422],
   },
@@ -502,6 +524,44 @@ export const OPERATIONS: readonly Operation[] = [
     params: idParams,
     success: { status: 200, description: "The full answers.", data: revealedAnswersView },
     errors: [401, 403, 404],
+  },
+  {
+    method: "post",
+    path: "/admin/registrations/{id}/issued-documents",
+    tag: "Admin",
+    summary: "Attach an issued document",
+    description: `Multipart: one \`file\` (PDF, JPG, PNG or WebP) and its \`documentType\`. Only for approved or completed applications. A new file of the same type replaces the current one (except \`other_document\`). The applicant, or the partner who applied, can then download it. Types by service: ${ISSUED_TYPES_TEXT}. Audited.`,
+    auth: ["admin"],
+    permission: "registrations.issue_documents",
+    params: idParams,
+    body: { schema: uploadFormSchema(false), multipart: true },
+    success: { status: 201, description: "Attached.", data: registrationDocument },
+    errors: [400, 401, 403, 404, 409, 413, 415, 422, 429, 502, 503],
+  },
+  {
+    method: "delete",
+    path: "/admin/registrations/{id}/issued-documents/{documentId}",
+    tag: "Admin",
+    summary: "Withdraw an issued document",
+    description: "For a document attached by mistake: it disappears from every document list and its file is deleted. Only for approved or completed applications. Audited.",
+    auth: ["admin"],
+    permission: "registrations.issue_documents",
+    params: issuedDocumentParams,
+    success: { status: 204, description: "Withdrawn." },
+    errors: [400, 401, 403, 404, 409],
+  },
+  {
+    method: "put",
+    path: "/admin/registrations/{id}/registration-number",
+    tag: "Admin",
+    summary: "Record or correct the registration number",
+    description: "Normally recorded when completing the application; use this to correct it. Only for approved or completed applications. Audited.",
+    auth: ["admin"],
+    permission: "registrations.issue_documents",
+    params: idParams,
+    body: { schema: registrationNumberBody },
+    success: { status: 200, description: "Saved.", data: z.strictObject({ registrationNumber: z.string() }) },
+    errors: [400, 401, 403, 404, 409, 415, 422],
   },
   {
     method: "put",
@@ -937,6 +997,8 @@ export function buildOpenApiDocument(serverUrl: string) {
         "Business registration services for Nigeria: CAC business names and companies, incorporated trustees, SCUML, trademarks, NAFDAC and export licences.",
         "Every response uses the envelope `{ success, message, data, meta?, errors?, requestId }`. Errors carry a stable `code`.",
         "Typical API client flow: upload each document (POST /uploads), then POST /registrations with `submit: true`, the answers and an Idempotency-Key.",
+        "Idempotency-Key is required on POST /registrations for API clients and optional on POST /registrations/{id}/submit. Uploads do not take one: a retried upload stores a second copy, and unused copies expire on their own.",
+        "Keep each uploaded file under 4 MB when the site is hosted on Vercel, which caps request bodies at about 4.5 MB.",
       ].join("\n\n"),
     },
     servers: [{ url: `${serverUrl}/api/v1` }],

@@ -1,5 +1,6 @@
-import { KeyRound } from "lucide-react";
+import { Activity, KeyRound } from "lucide-react";
 import type { Metadata } from "next";
+import Link from "next/link";
 import { Suspense } from "react";
 
 import { AdminPageHeader, NoAccess } from "@/components/admin/admin-page";
@@ -8,6 +9,7 @@ import { formatDate, formatDateTime } from "@/components/admin/format";
 import { Pagination, type SearchParams } from "@/components/admin/pagination";
 import { Reveal } from "@/components/motion/reveal";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { EmptyState, Skeleton } from "@/components/ui/states";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -51,7 +53,15 @@ async function ApiKeys({ searchParams }: { searchParams: Promise<SearchParams> }
                         {client.contactEmail} · since {formatDate(client.createdAt)}
                       </p>
                     </div>
-                    {client.isActive ? null : <Badge tone="danger">Partner disabled</Badge>}
+                    <div className="flex items-center gap-2">
+                      {client.isActive ? null : <Badge tone="danger">Partner disabled</Badge>}
+                      <Button asChild size="sm" variant="outline">
+                        <Link href={`/admin/api-keys/${client.id}`}>
+                          <Activity aria-hidden="true" />
+                          Activity, files and applications
+                        </Link>
+                      </Button>
+                    </div>
                   </div>
                   {client.keys.length === 0 ? (
                     <p className="text-sm text-slate-600">No keys issued.</p>

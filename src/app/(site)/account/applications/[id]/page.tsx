@@ -16,6 +16,7 @@ import { Skeleton } from "@/components/ui/states";
 import { servicePhotos } from "@/config/imagery";
 import { requireCustomer } from "@/lib/auth/session";
 import { formatBytes } from "@/lib/utils";
+import { documentDownloadPath } from "@/modules/registrations/dto";
 import { getApplication, listDocuments, listHistory } from "@/modules/registrations/queries";
 import { markApplicationNoticesRead } from "@/modules/registrations/portal";
 import type { ServiceSlug } from "@/registration-engine/catalogue";
@@ -147,7 +148,7 @@ async function ApplicationContent({
                             </p>
                           </div>
                           <Button asChild size="sm">
-                            <a href={doc.downloadUrl} rel="noopener">
+                            <a href={documentDownloadPath(doc.id)} rel="noopener">
                               <Download aria-hidden="true" />
                               Download<span className="sr-only"> {label}</span>
                             </a>
@@ -184,7 +185,7 @@ async function ApplicationContent({
                         </p>
                       </div>
                       <Button asChild variant="outline" size="sm">
-                        <a href={doc.downloadUrl} rel="noopener">
+                        <a href={documentDownloadPath(doc.id)} rel="noopener">
                           <Download aria-hidden="true" />
                           Download<span className="sr-only"> {doc.filename}</span>
                         </a>

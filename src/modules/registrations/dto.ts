@@ -2,6 +2,7 @@ import "server-only";
 
 import type { Prisma } from "@/generated/prisma/client";
 import { fieldContext, getCipher } from "@/lib/crypto";
+import { getEnv } from "@/lib/env";
 import type { ServiceSlug } from "@/registration-engine/catalogue";
 import { getServiceDefinition } from "@/registration-engine/definitions";
 import { documentLabel, fieldLabel } from "@/registration-engine/labels";
@@ -249,6 +250,9 @@ export const documentSelect = {
 
 type DocumentRow = Prisma.RegistrationDocumentGetPayload<{ select: typeof documentSelect }>;
 
+/** The site-relative download path, for links in our own pages (same host as the page, so the session cookie applies). */
+export const documentDownloadPath = (documentId: string) => `/api/v1/documents/${documentId}/download`;
+
 export function toDocument(row: DocumentRow) {
   return {
     id: row.id,
@@ -262,7 +266,8 @@ export function toDocument(row: DocumentRow) {
     reviewStatus: row.reviewStatus,
     reviewNote: row.reviewNote,
     createdAt: row.createdAt.toISOString(),
-    downloadUrl: `/api/v1/documents/${row.id}/download`,
+    // Absolute, so API clients use it as given; each environment builds it from its own APP_BASE_URL.
+    downloadUrl: new URL(documentDownloadPath(row.id), getEnv().APP_BASE_URL).toString(),
   };
 }
 

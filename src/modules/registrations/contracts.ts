@@ -265,7 +265,11 @@ export const registrationDocument = z
     reviewStatus: z.enum(["PENDING", "ACCEPTED", "REJECTED"]),
     reviewNote: z.string().nullable(),
     createdAt: timestamp,
-    downloadUrl: z.string().meta({ description: "Redirects (303) to a signed link valid for a few minutes." }),
+    downloadUrl: z.url().meta({
+      description:
+        "Full URL. Call it with your API key: it answers 303 with a link to the file, valid for a few minutes. Follow the redirect (the file link needs no key) and store the file, not the link.",
+      example: "https://www.smegear.com/api/v1/documents/0194f3a2-7c1e-7d4b-9a6f-000000000001/download",
+    }),
   })
   .meta({ id: "RegistrationDocument" });
 

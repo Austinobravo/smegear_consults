@@ -21,6 +21,7 @@ import { Skeleton } from "@/components/ui/states";
 import { requireAdmin } from "@/lib/auth/session";
 import { formatBytes } from "@/lib/utils";
 import { isAmendable, staffAnswers } from "@/modules/registrations/applications.service";
+import { documentDownloadPath } from "@/modules/registrations/dto";
 import { fileInfoFor, getApplication, listDocuments, listHistory, staffContext, uploadIdsInAnswers } from "@/modules/registrations/queries";
 import { listNotes } from "@/modules/registrations/review.service";
 import { STAFF_TARGET_STATUSES } from "@/modules/registrations/staff-statuses";
@@ -237,7 +238,7 @@ async function ApplicationContent({ params, searchParams }: { params: Promise<{ 
                               </p>
                             </div>
                             <Button asChild variant="outline" size="sm">
-                              <a href={doc.downloadUrl} target="_blank" rel="noopener noreferrer">
+                              <a href={documentDownloadPath(doc.id)} target="_blank" rel="noopener noreferrer">
                                 <Download aria-hidden="true" />
                                 Open<span className="sr-only"> {label}</span>
                               </a>

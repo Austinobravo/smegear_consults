@@ -107,6 +107,8 @@ describe("issued documents and completion", () => {
     const theirs = await call(documentsGet, { params: { id }, path: `/api/v1/registrations/${id}/documents?source=applicant`, key: partner.key, sameOrigin: false });
     expect(theirs.body!.data.every((d: { source: string }) => d.source === "applicant")).toBe(true);
     expect(theirs.body!.data.length).toBeGreaterThan(0);
+    // A full URL, built from APP_BASE_URL, that partners can use as given.
+    expect(certificate.downloadUrl).toBe(`http://localhost:3000/api/v1/documents/${certificate.id}/download`);
     const download = await call(documentDownload, { params: { id: certificate.id }, key: partner.key, sameOrigin: false });
     expect(download.status).toBe(303);
   });

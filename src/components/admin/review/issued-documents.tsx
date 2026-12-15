@@ -13,7 +13,7 @@ import { Input, Select } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
 import { formatBytes } from "@/lib/utils";
 
-export type IssuedDoc = { id: string; documentType: string; label: string; filename: string; bytes: number; createdAt: string; downloadUrl: string };
+export type IssuedDoc = { id: string; documentType: string; label: string; filename: string; bytes: number; createdAt: string };
 
 /**
  * What we deliver on completion: the registration number and the issued
@@ -72,7 +72,7 @@ export function IssuedDocuments({
               </div>
               <div className="flex gap-2">
                 <Button asChild variant="outline" size="sm">
-                  <a href={doc.downloadUrl} target="_blank" rel="noopener noreferrer">
+                  <a href={`/api/v1/documents/${doc.id}/download`} target="_blank" rel="noopener noreferrer">
                     <Download aria-hidden="true" />
                     Open<span className="sr-only"> {doc.label}</span>
                   </a>

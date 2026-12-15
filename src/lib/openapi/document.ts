@@ -349,7 +349,7 @@ export const OPERATIONS: readonly Operation[] = [
     description: [
       "The applicant's documents (`source: applicant`) and, once the registration is completed, the documents SME GEAR issued (`source: issued`).",
       `Issued document types, by service: ${ISSUED_TYPES_TEXT}. A replaced issued document disappears from this list; the current one is always the only one of its type, except \`other_document\`.`,
-      "Download any document with its `downloadUrl`.",
+      "Download any document from its `downloadUrl` (a full URL): it answers 303 with a link to the file valid for a few minutes.",
     ].join("\n\n"),
     auth: OWNER_OR_STAFF,
     scope: "REGISTRATIONS_READ",

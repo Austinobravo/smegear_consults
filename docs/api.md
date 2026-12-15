@@ -143,8 +143,10 @@ When the agency has registered the business, staff mark the registration `COMPLE
 - `GET /registrations/{id}` has `registrationNumber`, the number the agency assigned (for example
   `BN1234567` for a business name, `RC1234567` for a company), and `completedAt`.
 - `GET /registrations/{id}/documents?source=issued` lists the documents SME GEAR delivers. Each has
-  `source: "issued"` and a stable `documentType`; download it from its `downloadUrl` (a `303` redirect to a
-  link valid for a few minutes, so fetch it when you need the file rather than storing the link).
+  `source: "issued"` and a stable `documentType`. Download it from its `downloadUrl`, a full URL such as
+  `https://www.smegear.com/api/v1/documents/{id}/download`: call it with your API key and it answers `303`
+  with a link to the file, valid for a few minutes. Follow the redirect (the file link needs no key) and
+  store the file, not the link.
 
 | Service | Issued `documentType` values |
 | --- | --- |

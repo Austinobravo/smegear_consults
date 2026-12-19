@@ -36,6 +36,12 @@ export const TEMPLATE_PAYLOADS = {
   "application.created_by_staff": z.strictObject({ ...applicationBase }),
   /** No message text: only that there is a message, and where to read it after signing in. */
   "conversation.staff_replied": z.strictObject({ name, reference, serviceName, applicationId: z.uuid() }),
+  /** An email copy of a staff portal notice, for staff who asked for one. Labels and references only. */
+  "staff.notice": z.strictObject({
+    title: z.string().trim().min(1).max(160),
+    body: z.string().trim().max(300),
+    path: z.string().regex(/^\/admin(\/[a-z0-9-]+)*$/),
+  }),
   "staff.new_submission": z.strictObject({ reference, serviceName, channel: z.enum(["customer", "partner", "staff"]), resubmitted: z.boolean().default(false) }),
   "privacy.deletion_requested": z.strictObject({ name, reference }),
   "privacy.deletion_completed": z.strictObject({ name, reference }),
@@ -181,6 +187,19 @@ const RENDERERS: { [T in TemplateName]: (payload: z.output<(typeof TEMPLATE_PAYL
       para("To keep your details private, we do not put messages in emails. Sign in to read it and reply."),
       { html: button(url, "Read the message"), text: `\n\nRead the message: ${url}` },
       para("We will not email you again about further messages until you have read this one."),
+    ]);
+  },
+
+  "staff.notice": (p, urls) => {
+    const url = `${urls.base}${p.path}`;
+    const settings = `${urls.base}/admin/notifications/preferences`;
+    return compose(p.title, [
+      para(p.body),
+      { html: button(url, "Open in the staff portal"), text: `\n\nOpen in the staff portal: ${url}` },
+      {
+        html: `<p style="color:#64748b;font-size:13px">You asked for these emails. Change them in <a href="${escapeHtml(settings)}">your notification settings</a>.</p>`,
+        text: `\n\nYou asked for these emails. Change them in your notification settings: ${settings}`,
+      },
     ]);
   },
 

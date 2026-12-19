@@ -1,6 +1,6 @@
 # Communications, WhatsApp and follow-up: Phase 0 audit
 
-Status: Phase 0 (this audit), Phase 1 and Phase 2 are done; Phase 3 is next. This report compares the communications
+Status: Phase 0 (this audit) and Phases 1 to 3 are done; Phase 4 (WhatsApp) is next. This report compares the communications
 brief with the code as it stood on 19 December 2026 and proposes how to build it without duplicating what already
 exists. Decisions taken: section 4 recommendations accepted; WhatsApp messages only to people who applied on
 smegear.com (partners message their own customers); configurable rules through admin screens, no workflow builder.
@@ -12,8 +12,8 @@ smegear.com (partners message their own customers); configurable rules through a
 | 0. Audit | Done | This document. |
 | 1. Core | Done (2026-12-19) | Application assignment with history and the unassigned queue; `waitingOn`; conversation and message tables with the data layer (encrypted bodies, internal notes, cursor paging, read state); the domain event outbox and its worker; staff in-app notices with a header bell. Migration `20261219000000_assignment_conversations_events`, permission `registrations.assign`. Details: `docs/architecture.md` §6.7. |
 | 2. Inbox and portal chat | Done (2026-12-20) | The staff inbox (`/admin/communications`, tabs: open, needs reply, mine, unassigned, unread, waiting on applicant, resolved; search) and conversation page (reply, internal notes, one file per message, resolve/reopen, priority, assignment); the customer's messages (`/account/messages`, a thread per application, opened from the application page). Polling every 10 seconds while the page is visible. New permissions `conversations.reply` and `conversations.read_all`. Applicants with an account only: partner and guest applications take internal notes. Migration `20261220000000_conversation_inbox`. Details: `docs/architecture.md` §6.8. |
-| 3. Notification rules | Next | |
-| 4. WhatsApp | Planned | WhatsApp tables come with this phase. |
+| 3. Notification rules | Done (2026-12-21) | Notification settings (`/admin/settings/notifications`, permission `notifications.settings`): which events email applicants and the team mailbox, with essential emails locked on. Personal email copies of staff notices (`/admin/notifications/preferences`), including "every new application" for managers. Customers' notification page with optional reply emails (`/account/notifications`). Deliveries page (`/admin/deliveries`): email queue, mail-server check, failed events with retry. Migration `20261221000000_notification_settings`. Details: `docs/architecture.md` §6.9. Quiet hours wait for WhatsApp (Phase 4) and reminders (Phase 5), the channels they apply to. |
+| 4. WhatsApp | Next | WhatsApp tables come with this phase. |
 | 5. Follow-ups and SLAs | Planned | Follow-up, SLA, escalation and calendar tables come with this phase. |
 | 6. Management dashboard | Planned | |
 | 7. AI assistance (optional) | Planned | |

@@ -21,6 +21,7 @@ const SAMPLES: Record<TemplateName, unknown> = {
   "application.rejected": { ...base, reason: "The proposed name is already registered." },
   "application.created_by_staff": base,
   "conversation.staff_replied": { name: base.name, reference: base.reference, serviceName: base.serviceName, applicationId: "0193a5b2-7c1d-7e2f-8a3b-4c5d6e7f8091" },
+  "staff.notice": { title: `New message from the applicant`, body: `CAC company registration, ${base.reference}`, path: "/admin/applications/0193a5b2-7c1d-7e2f-8a3b-4c5d6e7f8091/messages" },
   "staff.new_submission": { reference: base.reference, serviceName: base.serviceName, channel: "partner" },
   "privacy.deletion_requested": { name: base.name, reference: base.reference },
   "privacy.deletion_completed": { name: base.name, reference: base.reference },
@@ -30,7 +31,9 @@ const SAMPLES: Record<TemplateName, unknown> = {
 describe("notification templates", () => {
   it.each(TEMPLATE_NAMES)("%s renders a branded HTML and plain-text email with the reference", (template) => {
     const email = renderTemplate(template, SAMPLES[template], urls);
-    expect(email.subject).toContain(template === "application.created_by_staff" ? "CAC company registration" : base.reference);
+    expect(email.subject).toContain(
+      template === "application.created_by_staff" ? "CAC company registration" : template === "staff.notice" ? "New message from the applicant" : base.reference,
+    );
     expect(email.text).toContain(base.reference);
     expect(email.html).toContain(base.reference);
     expect(email.html).toContain("SME GEAR");
@@ -51,6 +54,14 @@ describe("notification templates", () => {
     expect(email.html).toContain("https://smegear.example/account/applications/0193a5b2-7c1d-7e2f-8a3b-4c5d6e7f8091/messages");
     expect(email.text).toContain("we do not put messages in emails");
     expect(() => checkPayload("conversation.staff_replied", { ...(SAMPLES["conversation.staff_replied"] as object), body: "hello" } as never)).toThrow(InvalidPayloadError);
+  });
+
+  it("only links staff notice emails inside the staff portal", () => {
+    expect(() => checkPayload("staff.notice", { title: "x", body: "y", path: "https://evil.example/admin" })).toThrow(InvalidPayloadError);
+    expect(() => checkPayload("staff.notice", { title: "x", body: "y", path: "/account/x" })).toThrow(InvalidPayloadError);
+    const email = renderTemplate("staff.notice", SAMPLES["staff.notice"], urls);
+    expect(email.html).toContain("https://smegear.example/admin/applications/0193a5b2-7c1d-7e2f-8a3b-4c5d6e7f8091/messages");
+    expect(email.text).toContain("/admin/notifications/preferences");
   });
 
   it("escapes staff and applicant wording", () => {

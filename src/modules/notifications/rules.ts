@@ -1,0 +1,189 @@
+/**
+ * The notification catalogue: every automatic email and its default, and the optional
+ * notifications people choose for themselves. Admins change rules on the notification
+ * settings page; only their changes are stored (`NotificationRule`), so new rules ship
+ * with their default and nothing needs seeding.
+ *
+ * Applicants always get in-app notices on their dashboard; those are not configurable.
+ * Staff always get in-app notices; the email copies are personal preferences.
+ */
+
+export type RuleAudience = "APPLICANT" | "TEAM_MAILBOX";
+export type RuleChannel = "EMAIL";
+
+export type RuleDefinition = {
+  event: RuleEvent;
+  audience: RuleAudience;
+  channel: RuleChannel;
+  label: string;
+  description: string;
+  defaultEnabled: boolean;
+  /** Essential service emails: always sent, shown but not switchable. */
+  locked?: true;
+};
+
+export const RULE_EVENTS = [
+  "application.submitted",
+  "application.created_by_staff",
+  "application.resubmitted",
+  "application.under_review",
+  "application.action_required",
+  "application.approved",
+  "application.rejected",
+  "application.completed",
+  "application.cancelled",
+  "conversation.staff_replied",
+] as const;
+export type RuleEvent = (typeof RULE_EVENTS)[number];
+
+export const NOTIFICATION_RULES: readonly RuleDefinition[] = [
+  {
+    event: "application.submitted",
+    audience: "APPLICANT",
+    channel: "EMAIL",
+    label: "Application received",
+    description: "The receipt with their reference, sent on submission.",
+    defaultEnabled: true,
+    locked: true,
+  },
+  {
+    event: "application.created_by_staff",
+    audience: "APPLICANT",
+    channel: "EMAIL",
+    label: "We applied on your behalf",
+    description: "Tells the person that staff started an application for them, so they can object if they did not ask for it.",
+    defaultEnabled: true,
+    locked: true,
+  },
+  {
+    event: "application.resubmitted",
+    audience: "APPLICANT",
+    channel: "EMAIL",
+    label: "Corrections received",
+    description: "Confirms that the applicant's corrections arrived.",
+    defaultEnabled: true,
+  },
+  {
+    event: "application.under_review",
+    audience: "APPLICANT",
+    channel: "EMAIL",
+    label: "Review started",
+    description: "Sent when the status moves to Under review.",
+    defaultEnabled: true,
+  },
+  {
+    event: "application.action_required",
+    audience: "APPLICANT",
+    channel: "EMAIL",
+    label: "Action needed",
+    description: "What we need from the applicant. Without it they may never see the request.",
+    defaultEnabled: true,
+    locked: true,
+  },
+  {
+    event: "application.approved",
+    audience: "APPLICANT",
+    channel: "EMAIL",
+    label: "Approved",
+    description: "Sent when the application is approved.",
+    defaultEnabled: true,
+  },
+  {
+    event: "application.rejected",
+    audience: "APPLICANT",
+    channel: "EMAIL",
+    label: "Not approved",
+    description: "The decision and the reason.",
+    defaultEnabled: true,
+    locked: true,
+  },
+  {
+    event: "application.completed",
+    audience: "APPLICANT",
+    channel: "EMAIL",
+    label: "Registration completed",
+    description: "With the registration number, when there is one.",
+    defaultEnabled: true,
+    locked: true,
+  },
+  {
+    event: "application.cancelled",
+    audience: "APPLICANT",
+    channel: "EMAIL",
+    label: "Application cancelled",
+    description: "Sent when an application is cancelled, by the applicant or by staff.",
+    defaultEnabled: true,
+  },
+  {
+    event: "conversation.staff_replied",
+    audience: "APPLICANT",
+    channel: "EMAIL",
+    label: "New message from our team",
+    description: "That a reply is waiting (never the text), once until they read it. Applicants can also turn this off for themselves.",
+    defaultEnabled: true,
+  },
+  {
+    event: "application.submitted",
+    audience: "TEAM_MAILBOX",
+    channel: "EMAIL",
+    label: "New application",
+    description: "Every new submission, to the team mailbox.",
+    defaultEnabled: true,
+  },
+  {
+    event: "application.resubmitted",
+    audience: "TEAM_MAILBOX",
+    channel: "EMAIL",
+    label: "Corrections resubmitted",
+    description: "Every resubmission after corrections, to the team mailbox.",
+    defaultEnabled: true,
+  },
+];
+
+export const ruleKey = (rule: { event: string; audience: string; channel: string }) => `${rule.event}|${rule.audience}|${rule.channel}`;
+
+export const findRule = (event: string, audience: RuleAudience, channel: RuleChannel = "EMAIL") =>
+  NOTIFICATION_RULES.find((r) => r.event === event && r.audience === audience && r.channel === channel);
+
+// ─── Personal preferences ────────────────────────────────────────────────────
+
+export type TopicDefinition = { topic: string; label: string; description: string; defaultEnabled: boolean };
+
+/** Optional emails applicants can turn off. Status emails are service messages and always go out. */
+export const CUSTOMER_TOPICS = [
+  {
+    topic: "message_replies",
+    label: "Replies from our team",
+    description: "An email when we reply to your message. The reply itself stays in your account.",
+    defaultEnabled: true,
+  },
+] as const satisfies readonly TopicDefinition[];
+
+/**
+ * Email copies of staff notices. In-app notices are always on. `new_submission` is how
+ * managers choose to hear about every new application, instead of a fixed recipient list.
+ */
+export const STAFF_TOPICS = [
+  { topic: "assigned", label: "An application is assigned to me", description: "Or moved away from me.", defaultEnabled: false },
+  { topic: "customer_message", label: "An applicant writes on my application", description: "Once until you read the conversation.", defaultEnabled: false },
+  {
+    topic: "updates",
+    label: "Corrections and status changes on my applications",
+    description: "When the applicant resubmits, or someone else changes the status.",
+    defaultEnabled: false,
+  },
+  { topic: "new_submission", label: "Every new application", description: "For managers who want to see everything that comes in.", defaultEnabled: false },
+] as const satisfies readonly TopicDefinition[];
+
+export type CustomerTopic = (typeof CUSTOMER_TOPICS)[number]["topic"];
+export type StaffTopic = (typeof STAFF_TOPICS)[number]["topic"];
+
+/** The staff notice types each email topic covers. */
+export const STAFF_TOPIC_FOR_NOTICE: Record<string, StaffTopic> = {
+  "staff.assigned": "assigned",
+  "staff.unassigned": "assigned",
+  "staff.customer_message": "customer_message",
+  "staff.resubmitted": "updates",
+  "staff.status_changed": "updates",
+  "staff.new_submission": "new_submission",
+};

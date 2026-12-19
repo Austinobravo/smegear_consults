@@ -241,6 +241,12 @@ channel. Index `(conversationId, createdAt, id)` for cursor pagination.
 stored, then attached in the transaction that stores the message; a failed or duplicate send leaves it to the upload
 cleanup job.
 
+**NotificationRule**: an admin's change to an email rule: `event`, `audience` (`APPLICANT | TEAM_MAILBOX`), `channel`
+(`IN_APP | EMAIL | WHATSAPP`; email only so far), `enabled`, `updatedById?`. Unique `(event, audience, channel)`. Rules
+not stored use their default from `src/modules/notifications/rules.ts`.
+**NotificationPreference**: a person's optional notification choice: `userId?` or `adminId?` (exactly one, CHECK),
+`topic`, `channel`, `enabled`. Unique per owner, topic and channel; missing rows mean the topic's default.
+
 **DomainEvent** (event outbox): `type` (e.g. `application.status_changed`), `eventKey` (unique per occurrence),
 `applicationId?`, `actorType`, `actorId?`, `payload Json` (ids, statuses and labels only), `correlationId?` (the request
 id), `status` (`PENDING | PROCESSING | DONE | FAILED | DEAD`), `attempts`, `nextAttemptAt`, `lockedAt`, `lockedBy`,

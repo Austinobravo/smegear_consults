@@ -74,6 +74,8 @@ test.describe("messages", () => {
     await portal.getByRole("textbox", { name: "Message" }).fill("No logo is needed for a word mark.");
     await portal.getByRole("button", { name: "Send" }).click();
     await expect(thread.getByText("No logo is needed for a word mark.")).toBeVisible(SLOW);
+    // Wait for the server to confirm it: reloading mid-send would drop it.
+    await expect(thread.getByText("Sending…")).toHaveCount(0, SLOW);
     await portal.reload();
     await expect(conversation.getByText("Waiting on applicant", { exact: true })).toBeVisible(SLOW);
 

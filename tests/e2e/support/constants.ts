@@ -6,7 +6,7 @@ export const E2E_PORTS = { app: Number(process.env.E2E_APP_PORT ?? 3100), databa
 export const E2E_PROJECTS = ["desktop", "mobile"] as const;
 
 /** Each spec signs in its own staff account, so specs running side by side never cancel each other's codes. */
-export const E2E_ADMIN_PURPOSES = ["signin", "review", "portal", "messages"] as const;
+export const E2E_ADMIN_PURPOSES = ["signin", "review", "portal", "messages", "settings"] as const;
 
 export function e2eAdmin(project: string, purpose: (typeof E2E_ADMIN_PURPOSES)[number] = "signin") {
   return {

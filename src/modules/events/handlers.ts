@@ -1,7 +1,10 @@
 import "server-only";
 
 import { getDb } from "@/lib/db/client";
+import { listAssignableStaff } from "@/modules/assignments/assignment.service";
 import { enqueueEmails } from "@/modules/notifications/outbox";
+import { STAFF_TOPIC_FOR_NOTICE } from "@/modules/notifications/rules";
+import { customerWantsEmail, loadRules, staffOptedIn, staffWantingEmail } from "@/modules/notifications/settings.service";
 import { STATUS_META } from "@/registration-engine/status";
 
 import { type EventSummary, type HandlerRegistry, processEvents, type StoredEvent } from "./events.service";
@@ -27,7 +30,42 @@ async function notifyStaff(notices: Notice[]): Promise<void> {
     ).map((a) => a.id),
   );
   const data = notices.filter((n) => active.has(n.adminId));
-  if (data.length > 0) await db.notification.createMany({ data, skipDuplicates: true });
+  if (data.length === 0) return;
+  await db.notification.createMany({ data, skipDuplicates: true });
+  await emailCopies(data);
+}
+
+/** Where a notice leads in the staff portal. */
+const noticePath = (notice: Notice) => `/admin/applications/${notice.applicationId}${notice.type === "staff.customer_message" ? "/messages" : ""}`;
+
+/**
+ * Email copies for staff who asked for them (notification preferences). The copy carries
+ * the notice's title and its service and reference only, and shares its dedupe key, so a
+ * re-run never emails twice.
+ */
+async function emailCopies(notices: Notice[]): Promise<void> {
+  const db = getDb();
+  const emails = [];
+  for (const [type, group] of Map.groupBy(notices, (n) => n.type)) {
+    const topic = STAFF_TOPIC_FOR_NOTICE[type];
+    if (!topic) continue;
+    const wanting = await staffWantingEmail([...new Set(group.map((n) => n.adminId))], topic);
+    if (wanting.size === 0) continue;
+    const addresses = new Map(
+      (await db.adminUser.findMany({ where: { id: { in: [...wanting] } }, select: { id: true, email: true } })).map((a) => [a.id, a.email]),
+    );
+    for (const notice of group) {
+      const to = addresses.get(notice.adminId);
+      if (!to) continue;
+      emails.push({
+        template: "staff.notice" as const,
+        to,
+        dedupeKey: `${notice.dedupeKey}:email`,
+        payload: { title: notice.title, body: notice.body, path: noticePath(notice) },
+      });
+    }
+  }
+  await enqueueEmails(db, emails);
 }
 
 async function applicationLabel(applicationId: string) {
@@ -112,6 +150,9 @@ async function messageCreated(event: StoredEvent<"conversation.message_created">
     },
   });
   if (earlierUnread > 0) return;
+  // The organisation's rule, then the applicant's own choice.
+  if (!(await loadRules(db)).allows("conversation.staff_replied", "APPLICANT")) return;
+  if (!(await customerWantsEmail(customer.id, "message_replies", db))) return;
   await enqueueEmails(db, [
     {
       template: "conversation.staff_replied",
@@ -122,7 +163,31 @@ async function messageCreated(event: StoredEvent<"conversation.message_created">
   ]);
 }
 
+const CHANNEL_WORDS = { customer: "from a customer", partner: "from an API partner", staff: "by staff" } as const;
+
+/** Staff who asked to hear about every new application (and can open applications). */
+async function newSubmission(event: StoredEvent<"application.submitted">): Promise<void> {
+  if (!event.applicationId) return;
+  const opted = new Set(await staffOptedIn("new_submission"));
+  if (opted.size === 0) return;
+  const recipients = (await listAssignableStaff()).filter((s) => opted.has(s.id) && !(event.actorType === "ADMIN" && event.actorId === s.id));
+  if (recipients.length === 0) return;
+  const app = await applicationLabel(event.applicationId);
+  if (!app) return;
+  await notifyStaff(
+    recipients.map((staff) => ({
+      adminId: staff.id,
+      applicationId: event.applicationId!,
+      dedupeKey: `${event.id}:new:${staff.id}`,
+      type: "staff.new_submission",
+      title: "New application",
+      body: `${app.service.name}, ${app.reference}, ${CHANNEL_WORDS[event.payload.channel]}.`,
+    })),
+  );
+}
+
 export const EVENT_HANDLERS: HandlerRegistry = {
+  "application.submitted": [newSubmission],
   "application.assigned": [
     async (event) => {
       if (!event.applicationId) return;

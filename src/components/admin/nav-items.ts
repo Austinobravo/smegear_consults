@@ -1,6 +1,6 @@
 import type { Permission } from "@/lib/rbac/permissions";
 
-export type AdminNavItem = { href: string; label: string; icon: "dashboard" | "applications" | "messages" | "new" | "customers" | "staff" | "keys" | "audit" | "privacy"; permission?: Permission };
+export type AdminNavItem = { href: string; label: string; icon: "dashboard" | "applications" | "messages" | "new" | "customers" | "staff" | "keys" | "audit" | "privacy" | "deliveries" | "settings"; permission?: Permission };
 
 /** The staff portal's sections; each shows only to staff with its permission (pages check again). */
 export const ADMIN_NAV: readonly AdminNavItem[] = [
@@ -12,5 +12,7 @@ export const ADMIN_NAV: readonly AdminNavItem[] = [
   { href: "/admin/staff", label: "Staff", icon: "staff", permission: "staff.manage" },
   { href: "/admin/api-keys", label: "API keys", icon: "keys", permission: "api_keys.manage" },
   { href: "/admin/privacy", label: "Privacy requests", icon: "privacy", permission: "privacy.manage" },
+  { href: "/admin/deliveries", label: "Deliveries", icon: "deliveries", permission: "notifications.manage" },
+  { href: "/admin/settings/notifications", label: "Notification settings", icon: "settings", permission: "notifications.settings" },
   { href: "/admin/audit", label: "Audit log", icon: "audit", permission: "audit.read" },
 ];

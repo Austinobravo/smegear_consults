@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import type { ActorType, ApplicationStatus, Prisma } from "@/generated/prisma/client";
 import { getDb } from "@/lib/db/client";
 import { log } from "@/lib/log";
+import { recordAudit } from "@/modules/audit/audit.service";
 
 /**
  * The domain event outbox. A business change and the event describing it are written in
@@ -169,4 +170,58 @@ export async function purgeEvents(now = new Date()): Promise<number> {
     },
   });
   return count;
+}
+
+// ─── Staff view of failed events ─────────────────────────────────────────────
+
+/** Events that failed (still retrying) or were abandoned, newest first: what may not have been notified. */
+export async function listFailedEvents({ page, pageSize }: { page: number; pageSize: number }) {
+  const db = getDb();
+  const where: Prisma.DomainEventWhereInput = { status: { in: ["FAILED", "DEAD"] } };
+  const [rows, total] = await Promise.all([
+    db.domainEvent.findMany({
+      where,
+      orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+      skip: (page - 1) * pageSize,
+      take: pageSize,
+      select: {
+        id: true,
+        type: true,
+        status: true,
+        attempts: true,
+        lastError: true,
+        nextAttemptAt: true,
+        createdAt: true,
+        application: { select: { id: true, reference: true } },
+      },
+    }),
+    db.domainEvent.count({ where }),
+  ]);
+  return {
+    total,
+    items: rows.map((r) => ({
+      id: r.id,
+      type: r.type,
+      status: r.status as "FAILED" | "DEAD",
+      attempts: r.attempts,
+      lastError: r.lastError,
+      nextAttemptAt: r.status === "FAILED" ? r.nextAttemptAt : null,
+      createdAt: r.createdAt,
+      application: r.application,
+    })),
+  };
+}
+
+/** Runs a failed or abandoned event again, with a fresh set of attempts. Handlers are idempotent. */
+export async function retryEvent(id: string, adminId: string) {
+  const db = getDb();
+  const row = await db.domainEvent.findUnique({ where: { id }, select: { type: true } });
+  if (!row) return "not_found" as const;
+  const { count } = await db.domainEvent.updateMany({
+    where: { id, status: { in: ["FAILED", "DEAD"] } },
+    data: { status: "PENDING", attempts: 0, nextAttemptAt: new Date(), lastError: null, lockedAt: null, lockedBy: null },
+  });
+  if (count === 0) return "not_retryable" as const;
+  await recordAudit({ actorType: "ADMIN", actorId: adminId, action: "event.retried", entityType: "DomainEvent", entityId: id, metadata: { type: row.type } });
+  return "queued" as const;
 }

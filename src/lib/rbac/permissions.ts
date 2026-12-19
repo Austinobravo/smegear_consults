@@ -24,6 +24,7 @@ export const PERMISSIONS = {
   "audit.read": "View the audit log",
   "analytics.read": "View dashboards and reports",
   "notifications.manage": "View email delivery and retry failed emails",
+  "notifications.settings": "Choose which events email applicants and the team mailbox",
   "privacy.manage": "Handle customers' data deletion requests",
 } as const;
 

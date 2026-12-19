@@ -236,6 +236,7 @@ model User {
   verificationTokens VerificationToken[]
   applications       RegistrationApplication[]
   notifications      Notification[]
+  notificationPrefs  NotificationPreference[]
   consents           ConsentRecord[]
   uploads            Upload[]
   statusChanges      RegistrationStatusHistory[]
@@ -320,6 +321,8 @@ model AdminUser {
   messagesWritten       ConversationMessage[]
   conversationReads     ConversationReadState[]
   notifications         Notification[]
+  notificationPrefs     NotificationPreference[]
+  rulesEdited           NotificationRule[]          @relation("NotificationRuleEditor")
   uploads               Upload[]
   documentsReviewed     RegistrationDocument[]      @relation("DocumentReviewedBy")
   documentsIssued       RegistrationDocument[]      @relation("DocumentIssuedBy")
@@ -1229,6 +1232,58 @@ model AuditLog {
 }
 
 /// In-app notice for a customer (userId) or a staff member (adminId): exactly one is set (CHECK constraint).
+/// Who a notification rule is about: the applicant, or the team's shared mailbox.
+enum NotificationAudience {
+  APPLICANT
+  TEAM_MAILBOX
+}
+
+enum NotificationChannel {
+  IN_APP
+  EMAIL
+  WHATSAPP
+}
+
+/// An admin's change to a notification rule. Defaults live in code
+/// (src/modules/notifications/rules.ts); only changed rules are stored.
+model NotificationRule {
+  id          String               @id @default(uuid(7))
+  /// e.g. application.under_review
+  event       String
+  audience    NotificationAudience
+  channel     NotificationChannel
+  enabled     Boolean
+  updatedById String?
+  createdAt   DateTime             @default(now())
+  updatedAt   DateTime             @updatedAt
+
+  updatedBy AdminUser? @relation("NotificationRuleEditor", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@unique([event, audience, channel])
+  @@map("notification_rules")
+}
+
+/// A person's choice about an optional notification. Exactly one of userId and adminId is set
+/// (CHECK constraint). Missing rows mean the topic's default.
+model NotificationPreference {
+  id        String              @id @default(uuid(7))
+  userId    String?
+  adminId   String?
+  /// e.g. message_replies (customers) or assigned (staff)
+  topic     String
+  channel   NotificationChannel
+  enabled   Boolean
+  createdAt DateTime            @default(now())
+  updatedAt DateTime            @updatedAt
+
+  user  User?      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  admin AdminUser? @relation(fields: [adminId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, topic, channel])
+  @@unique([adminId, topic, channel])
+  @@map("notification_preferences")
+}
+
 model Notification {
   id            String    @id @default(uuid(7))
   userId        String?

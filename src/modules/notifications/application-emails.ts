@@ -5,6 +5,7 @@ import { siteConfig } from "@/config/site";
 import { type ApplicationStatus, STATUS_META } from "@/registration-engine/status";
 
 import { enqueueEmails, type OutboxEmail } from "./outbox";
+import { loadRules } from "./settings.service";
 import type { TemplateName } from "./templates";
 
 type Tx = Prisma.TransactionClient;
@@ -82,6 +83,19 @@ function notice(event: ApplicationEvent, reference: string, serviceName: string)
   }
 }
 
+/** The notification rule (see rules.ts) that governs an event's emails. */
+function ruleEventFor(event: ApplicationEvent): string {
+  switch (event.kind) {
+    case "submitted":
+      if (event.resubmitted) return "application.resubmitted";
+      return event.channel === "staff" ? "application.created_by_staff" : "application.submitted";
+    case "status":
+      return `application.${event.status.toLowerCase()}`;
+    case "created_by_staff":
+      return "application.created_by_staff";
+  }
+}
+
 /**
  * Queues the emails for an application event, inside the transaction that
  * records it. `eventId` (the status-history row, or the application for
@@ -89,9 +103,11 @@ function notice(event: ApplicationEvent, reference: string, serviceName: string)
  */
 export async function queueApplicationEmails(tx: Tx, applicationId: string, eventId: string, event: ApplicationEvent): Promise<void> {
   const { reference, serviceName, person } = await recipient(tx, applicationId);
+  const rules = await loadRules(tx);
+  const ruleEvent = ruleEventFor(event);
   const emails: OutboxEmail<TemplateName>[] = [];
   const toApplicant = <T extends TemplateName>(template: T, extra: object) => {
-    if (!person) return;
+    if (!person || !rules.allows(ruleEvent, "APPLICANT")) return;
     emails.push({
       template,
       to: person.email,
@@ -105,7 +121,8 @@ export async function queueApplicationEmails(tx: Tx, applicationId: string, even
       // Staff applying for someone tell them it was started for them; everyone else gets the receipt.
       if (event.channel === "staff" && !event.resubmitted) toApplicant("application.created_by_staff", {});
       else toApplicant("application.submitted", { resubmitted: event.resubmitted });
-      if (siteConfig.contact.email) {
+      // Every submission, whoever made it, counts as a new application for the team mailbox.
+      if (siteConfig.contact.email && rules.allows(event.resubmitted ? "application.resubmitted" : "application.submitted", "TEAM_MAILBOX")) {
         emails.push({
           template: "staff.new_submission",
           to: siteConfig.contact.email,

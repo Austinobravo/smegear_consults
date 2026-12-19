@@ -236,6 +236,10 @@ async function AccountContent({ searchParams }: { searchParams: PageProps<"/acco
                   ))}
                 </ul>
               )}
+              <Link href="/account/notifications" className="flex w-fit items-center gap-1.5 text-sm font-medium text-brand-700 hover:underline">
+                All updates and email settings
+                <ArrowRight aria-hidden="true" className="size-4" />
+              </Link>
             </CardContent>
           </Card>
 

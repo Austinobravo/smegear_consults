@@ -372,6 +372,11 @@ describe("database constraints", () => {
   it("requires exactly one recipient per notice and per conversation read marker", async () => {
     const userId = await insertUser();
     await expectRejected(`INSERT INTO notifications (id, type, title, body, "updatedAt") VALUES ($1, 't', 't', 'b', now())`, [id()], /notifications_recipient_check/);
+    await expectRejected(
+      `INSERT INTO notification_preferences (id, topic, channel, enabled, "updatedAt") VALUES ($1, 'message_replies', 'EMAIL', false, now())`,
+      [id()],
+      /notification_preferences_owner_check/,
+    );
     const { applicationId } = await insertApplication(userId);
     const conversationId = id();
     await db.query(`INSERT INTO conversations (id, "applicationId", "updatedAt") VALUES ($1, $2, now())`, [conversationId, applicationId]);

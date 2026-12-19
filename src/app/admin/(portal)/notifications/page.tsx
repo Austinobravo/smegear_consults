@@ -1,4 +1,4 @@
-import { BellOff } from "lucide-react";
+import { BellOff, Settings } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
@@ -8,6 +8,7 @@ import { formatDateTime } from "@/components/admin/format";
 import { MarkNoticesRead } from "@/components/admin/notice-actions";
 import { Pagination, type SearchParams } from "@/components/admin/pagination";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { EmptyState, Skeleton } from "@/components/ui/states";
 import { requireAdmin } from "@/lib/auth/session";
 import { listStaffNotices } from "@/modules/notifications/staff-notices";
@@ -25,8 +26,18 @@ async function Notices({ searchParams }: { searchParams: Promise<SearchParams> }
     <>
       <AdminPageHeader
         title="Notifications"
-        description="Applications assigned to you, corrections received and status changes on your applications."
-        actions={anyUnread || unread ? <MarkNoticesRead label="Mark all read" /> : null}
+        description="Applications assigned to you, messages from applicants, corrections received and status changes on your applications."
+        actions={
+          <>
+            <Button asChild variant="outline">
+              <Link href="/admin/notifications/preferences">
+                <Settings aria-hidden="true" />
+                Email me about…
+              </Link>
+            </Button>
+            {anyUnread || unread ? <MarkNoticesRead label="Mark all read" /> : null}
+          </>
+        }
       />
       <nav aria-label="Show" className="mb-4 flex gap-2 text-sm">
         <Link href="/admin/notifications" aria-current={!unread ? "page" : undefined} className="rounded-full px-3 py-1 font-medium ring-1 ring-slate-200 aria-[current=page]:bg-brand-900 aria-[current=page]:text-white">

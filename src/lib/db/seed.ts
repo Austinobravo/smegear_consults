@@ -1,5 +1,7 @@
 import type { PrismaClient } from "@/generated/prisma/client";
 
+import { DEFAULT_TEMPLATES } from "@/modules/whatsapp/template-rules";
+
 import { buildSeedData } from "./seed-data";
 
 const SEED_TRANSACTION = { maxWait: 30_000, timeout: 120_000 } as const;
@@ -75,6 +77,14 @@ export async function applySeed(prisma: PrismaClient) {
         );
       }
     }
+
+    // Starting WhatsApp template drafts, only for purposes that have none: edited, renamed or
+    // archived templates are never recreated or touched.
+    const covered = new Set((await tx.whatsAppTemplate.findMany({ select: { purpose: true } })).map((t) => t.purpose));
+    await tx.whatsAppTemplate.createMany({
+      data: DEFAULT_TEMPLATES.filter((t) => !covered.has(t.purpose)).map((t) => ({ purpose: t.purpose, name: t.name, language: "en", category: "UTILITY" as const, body: t.body })),
+      skipDuplicates: true,
+    });
   }, SEED_TRANSACTION);
 
   return {

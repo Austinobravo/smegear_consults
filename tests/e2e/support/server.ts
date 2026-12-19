@@ -23,7 +23,7 @@ import { hashPassword } from "../../../src/lib/crypto/passwords";
 import { applySeed } from "../../../src/lib/db/seed";
 import { createMigratedDatabase, serveDatabase } from "../../support/pglite";
 
-import { E2E_ADMIN_PURPOSES, E2E_PORTS, E2E_PROJECTS, e2eAdmin } from "./constants";
+import { E2E_ADMIN_PURPOSES, E2E_PORTS, E2E_PROJECTS, E2E_WHATSAPP, e2eAdmin } from "./constants";
 
 type Captured = { to: string; subject: string; text: string; receivedAt: string };
 const mailbox: Captured[] = [];
@@ -124,10 +124,60 @@ function startStorageStub() {
   }).listen(E2E_PORTS.storage, "127.0.0.1");
 }
 
+/**
+ * Stands in for Meta's Graph API (WHATSAPP_GRAPH_URL points here): accepts outgoing messages
+ * and template submissions, approves submitted templates when they are listed, and shows
+ * what was sent at GET /sent, so specs can check what reached "WhatsApp".
+ */
+function startGraphStub() {
+  const sent: { id: string; to: string; type: string; text: string | null; template: string | null }[] = [];
+  const templates: { id: string; name: string; language: string; category: string }[] = [];
+  createHttpServer((req, res) => {
+    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    const chunks: Buffer[] = [];
+    req.on("data", (chunk: Buffer) => chunks.push(chunk));
+    req.on("end", () => {
+      const json = (status: number, value: unknown) => {
+        res.writeHead(status, { "content-type": "application/json" });
+        res.end(JSON.stringify(value));
+      };
+      if (url.pathname === "/sent") return json(200, sent);
+      if (req.headers.authorization !== "Bearer e2e-whatsapp-token") return json(401, { error: { code: 190, message: "bad token" } });
+      type GraphBody = {
+        to?: string;
+        type?: string;
+        name?: string;
+        language?: string;
+        category?: string;
+        text?: { body?: string };
+        image?: { caption?: string };
+        document?: { caption?: string };
+        template?: { name?: string };
+      };
+      const body = (chunks.length ? JSON.parse(Buffer.concat(chunks).toString("utf8")) : {}) as GraphBody;
+      if (req.method === "POST" && url.pathname.endsWith(`/${E2E_WHATSAPP.phoneNumberId}/messages`)) {
+        const id = `wamid.e2e.${sent.length + 1}`;
+        sent.push({ id, to: String(body.to), type: String(body.type), text: body.text?.body ?? body.image?.caption ?? body.document?.caption ?? null, template: body.template?.name ?? null });
+        return json(200, { messaging_product: "whatsapp", contacts: [{ wa_id: body.to }], messages: [{ id }] });
+      }
+      if (url.pathname.endsWith(`/${E2E_WHATSAPP.businessAccountId}/message_templates`)) {
+        if (req.method === "POST") {
+          const id = `tmpl-${templates.length + 1}`;
+          templates.push({ id, name: String(body.name), language: String(body.language), category: String(body.category) });
+          return json(200, { id, status: "PENDING", category: body.category });
+        }
+        return json(200, { data: templates.map((t) => ({ ...t, status: "APPROVED" })) });
+      }
+      json(404, { error: { code: 100, message: "unknown call" } });
+    });
+  }).listen(E2E_PORTS.graph, "127.0.0.1");
+}
+
 async function main() {
   const databaseUrl = await startDatabase();
   startSmtpSink();
   startStorageStub();
+  startGraphStub();
 
   const nextBin = path.resolve(__dirname, "../../../node_modules/next/dist/bin/next");
   const app = spawn(process.execPath, [nextBin, "start", "--port", String(E2E_PORTS.app)], {
@@ -143,6 +193,15 @@ async function main() {
       SMTP_PASS: "e2e",
       MAIL_FROM: "no-reply@smegear.test",
       CLOUDINARY_URL: `cloudinary://e2e:e2e@e2e?upload_prefix=http://127.0.0.1:${E2E_PORTS.storage}`,
+      WHATSAPP_ENABLED: "true",
+      WHATSAPP_MODE: "live",
+      WHATSAPP_ACCESS_TOKEN: "e2e-whatsapp-token",
+      WHATSAPP_PHONE_NUMBER_ID: E2E_WHATSAPP.phoneNumberId,
+      WHATSAPP_BUSINESS_ACCOUNT_ID: E2E_WHATSAPP.businessAccountId,
+      WHATSAPP_APP_SECRET: E2E_WHATSAPP.appSecret,
+      WHATSAPP_VERIFY_TOKEN: E2E_WHATSAPP.verifyToken,
+      WHATSAPP_BUSINESS_NUMBER: E2E_WHATSAPP.businessNumber,
+      WHATSAPP_GRAPH_URL: `http://127.0.0.1:${E2E_PORTS.graph}`,
     },
   });
   const stop = () => app.kill();

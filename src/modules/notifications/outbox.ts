@@ -165,6 +165,12 @@ export async function scheduleOutboxDelivery(): Promise<void> {
       } catch (error) {
         log.warn("outbox.immediate_delivery_failed", { errorClass: (error as Error)?.name ?? "Error" });
       }
+      try {
+        const { processWhatsAppOutbox } = await import("@/modules/whatsapp/outbox.service");
+        await processWhatsAppOutbox({ limit: 10 });
+      } catch (error) {
+        log.warn("whatsapp.immediate_delivery_failed", { errorClass: (error as Error)?.name ?? "Error" });
+      }
     });
   } catch {
     // Not inside a request.

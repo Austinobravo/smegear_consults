@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertCircle, Download, FileText, Lock, Paperclip, RotateCcw, Send, X } from "lucide-react";
+import { AlertCircle, Download, FileText, Lock, MessageCircle, Paperclip, RotateCcw, Send, X } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { send } from "@/components/registration/api";
@@ -28,7 +28,31 @@ export type ThreadMessage = {
 
 export type ThreadPage = { messages: ThreadMessage[]; nextCursor: string | null; latestCursor: string | null };
 
-type Pending = { key: string; body: string; file: File | null; internal: boolean; state: "sending" | "failed"; error?: string };
+/** Staff only: the applicant's WhatsApp, from the conversation detail. */
+export type ThreadWhatsApp = { connected: boolean; optedOut: boolean; phone: string | null; windowOpenUntil: string | null };
+
+type Pending = { key: string; body: string; file: File | null; internal: boolean; whatsapp: boolean; state: "sending" | "failed"; error?: string };
+
+const WA_STATUS: Record<string, string> = {
+  QUEUED: "Queued for WhatsApp",
+  PROCESSING: "Sending on WhatsApp",
+  ACCEPTED: "Sent to WhatsApp",
+  SENT: "Sent on WhatsApp",
+  DELIVERED: "Delivered on WhatsApp",
+  READ: "Read on WhatsApp",
+  FAILED: "WhatsApp failed: seen in the portal only",
+  REJECTED: "WhatsApp refused: seen in the portal only",
+  CANCELLED: "Not sent on WhatsApp",
+};
+
+/** Why staff cannot reply on WhatsApp now, or null when they can. */
+function whatsappBlocked(wa: ThreadWhatsApp, now: number): string | null {
+  if (!wa.connected) return "The applicant has not connected WhatsApp.";
+  if (wa.optedOut) return "The applicant turned WhatsApp messages off.";
+  if (!wa.windowOpenUntil || Date.parse(wa.windowOpenUntil) <= now)
+    return "No WhatsApp message from the applicant in the last 24 hours, so reply here: they get a WhatsApp alert to read it.";
+  return null;
+}
 
 const POLL_MS = 10_000;
 const MAX_LENGTH = 4000;
@@ -56,6 +80,7 @@ export function MessageThread({
   canReply,
   canNote = false,
   replyBlockedReason,
+  whatsapp = null,
   emptyText,
 }: {
   audience: "customer" | "staff";
@@ -69,6 +94,8 @@ export function MessageThread({
   canNote?: boolean;
   /** Staff only: why replies cannot reach the applicant (notes only). */
   replyBlockedReason?: string | null;
+  /** Staff only: the applicant's WhatsApp; null hides the option. */
+  whatsapp?: ThreadWhatsApp | null;
   emptyText: string;
 }) {
   const [messages, setMessages] = useState(() => merge([], initial.messages));
@@ -81,6 +108,8 @@ export function MessageThread({
   const [file, setFile] = useState<File | null>(null);
   const [internal, setInternal] = useState(Boolean(replyBlockedReason) && canNote);
   const [formError, setFormError] = useState<string | null>(null);
+  const [viaWhatsApp, setViaWhatsApp] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
   const listRef = useRef<HTMLOListElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const latestRef = useRef(latestCursor);
@@ -89,6 +118,15 @@ export function MessageThread({
   }, [latestCursor]);
   const ids = useId();
   const notesOnly = Boolean(replyBlockedReason);
+  const waBlocked = whatsapp ? whatsappBlocked(whatsapp, now) : null;
+  const waOffered = audience === "staff" && whatsapp !== null && !notesOnly;
+
+  // The 24-hour window closes on its own: recheck each minute so the option does not stay on.
+  useEffect(() => {
+    if (!whatsapp?.windowOpenUntil) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, [whatsapp?.windowOpenUntil]);
 
   const scrollToEnd = useCallback(() => {
     const list = listRef.current;
@@ -153,10 +191,16 @@ export function MessageThread({
       form.set("body", item.body);
       form.set("clientKey", item.key);
       if (audience === "staff") form.set("internal", String(item.internal));
+      if (item.whatsapp) form.set("whatsapp", "true");
       form.set("file", item.file);
       payload = form;
     } else {
-      payload = { body: item.body, clientKey: item.key, ...(audience === "staff" ? { internal: item.internal } : {}) };
+      payload = {
+        body: item.body,
+        clientKey: item.key,
+        ...(audience === "staff" ? { internal: item.internal } : {}),
+        ...(item.whatsapp ? { whatsapp: true } : {}),
+      };
     }
     const result = await send<ThreadMessage>("POST", sendUrl, payload);
     if (!result.ok) {
@@ -180,8 +224,14 @@ export function MessageThread({
       setFormError(`Keep messages under ${MAX_LENGTH} characters.`);
       return;
     }
+    const asNote = notesOnly ? true : internal;
+    const toWhatsApp = waOffered && !asNote && viaWhatsApp && !waBlocked;
+    if (toWhatsApp && file && body.length > 1024) {
+      setFormError("WhatsApp allows 1024 characters with a file. Shorten the message, or send the file separately.");
+      return;
+    }
     setFormError(null);
-    const item: Pending = { key: newKey(), body, file, internal: notesOnly ? true : internal, state: "sending" };
+    const item: Pending = { key: newKey(), body, file, internal: asNote, whatsapp: toWhatsApp, state: "sending" };
     setPending((list) => [...list, item]);
     setText("");
     setFile(null);
@@ -259,6 +309,15 @@ export function MessageThread({
               {mine(m) && audience === "customer" ? "You" : (m.authorName ?? (m.authorType === "SYSTEM" ? "SME GEAR" : "Applicant"))}
               {" · "}
               <time dateTime={m.createdAt}>{time.format(new Date(m.createdAt))}</time>
+              {m.channel === "WHATSAPP" ? (
+                <>
+                  {" · "}
+                  <span className={cn("inline-flex items-center gap-1", m.deliveryStatus && ["FAILED", "REJECTED", "CANCELLED"].includes(m.deliveryStatus) ? "text-red-700" : "text-emerald-800")}>
+                    <MessageCircle aria-hidden="true" className="size-3" />
+                    {m.deliveryStatus && audience === "staff" ? (WA_STATUS[m.deliveryStatus] ?? "WhatsApp") : "via WhatsApp"}
+                  </span>
+                </>
+              ) : null}
             </p>
           </li>
         ))}
@@ -274,7 +333,7 @@ export function MessageThread({
               ) : null}
             </div>
             {p.state === "sending" ? (
-              <p className="px-1 text-xs text-slate-500">Sending…</p>
+              <p className="px-1 text-xs text-slate-500">{p.whatsapp ? "Sending… (and on WhatsApp)" : "Sending…"}</p>
             ) : (
               <div className="flex items-center gap-2 px-1 text-xs text-red-700">
                 <span role="alert">Not sent: {p.error}</span>
@@ -352,12 +411,31 @@ export function MessageThread({
                   Internal note
                 </label>
               ) : null}
+              {waOffered && !internal ? (
+                <label className="flex items-center gap-2 text-sm text-slate-700" title={waBlocked ?? undefined}>
+                  <input
+                    type="checkbox"
+                    className="size-4 accent-emerald-600"
+                    checked={viaWhatsApp && !waBlocked}
+                    disabled={Boolean(waBlocked)}
+                    aria-describedby={`${ids}-wa`}
+                    onChange={(e) => setViaWhatsApp(e.target.checked)}
+                  />
+                  <MessageCircle aria-hidden="true" className="size-4 text-emerald-700" />
+                  Also send on WhatsApp
+                </label>
+              ) : null}
             </div>
             <Button type="submit" size="sm" variant={internal || notesOnly ? "accent" : "primary"}>
               <Send aria-hidden="true" />
               {internal || notesOnly ? "Add note" : "Send"}
             </Button>
           </div>
+          {waOffered && !internal && whatsapp ? (
+            <p id={`${ids}-wa`} className="text-xs text-slate-600">
+              {waBlocked ?? `WhatsApp ${whatsapp.phone ?? ""} is open until ${time.format(new Date(whatsapp.windowOpenUntil ?? now))}. The reply also stays here in the portal.`}
+            </p>
+          ) : null}
           <p className="text-xs text-slate-500">PDF, JPEG, PNG or WebP. Press Ctrl+Enter to send.</p>
         </form>
       ) : null}

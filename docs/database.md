@@ -265,6 +265,19 @@ links are sent directly and never written here.
 `responseStatus`, `responseBody Json` (the DTO already returned, so it is already redacted),
 `applicationId?`, `expiresAt` (24h).
 
+**WhatsAppContact**: a WhatsApp number: `phone` (encrypted), `phoneIndex` (keyed blind index, unique), `profileName?`
+(encrypted), `userId?` (unique, set only by a verified code), `verifiedAt?`, `optedOutAt?`, `lastInboundAt?` (opens the
+24-hour window). **WhatsAppLinkCode**: `userId`, `codeHash` (unique), `expiresAt`, `usedAt?`; deleted 30 days after
+expiry. **WhatsAppWebhookEvent**: one signed delivery from Meta: `bodyHash` (unique, so a repeat is stored once),
+`payload` (encrypted), outbox-style `status`, `attempts`, `nextAttemptAt`, `lockedAt/By`, `lastError` (code only);
+deleted 30 days after processing. **WhatsAppMessage**: each message in or out: `direction`, `kind`, `contactId`,
+`applicationId?`, `conversationMessageId?` (unique), `templateId?`, `purpose?`, `content?` (encrypted, only when not
+already in a conversation), `uploadId?`, `providerMessageId?` (unique), `status` (outgoing only, CHECK), `failureCode`,
+attempts and timestamps (`sentAt`, `deliveredAt`, `readAt`, `failedAt`), `dedupeKey` (unique), `dismissedAt?`, `linkedAt?`.
+**WhatsAppTemplate**: `purpose`, `name` + `language` (unique), `category`, `status` (`DRAFT | SUBMITTED | APPROVED |
+REJECTED | ACTIVE | ARCHIVED`; one `ACTIVE` per purpose, partial unique index), `body` (named variables), Meta's id,
+status and rejection reason, `updatedById?`. Added by `20261222000000_whatsapp` (additive; rollback in its header).
+
 **RateLimitBucket**: `key` (PK, e.g. `login:ip:<hash>`), `windowStart`, `count`. Updated with an atomic upsert and purged periodically.
 
 ## 7. Privacy (NDPA)

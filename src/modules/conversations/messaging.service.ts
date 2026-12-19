@@ -16,6 +16,8 @@ import { scheduleOutboxDelivery } from "@/modules/notifications/outbox";
 import { ownedApplications } from "@/modules/registrations/actor";
 import { uuidv7 } from "@/modules/registrations/ids";
 import { checkFile, REJECTION_MESSAGES } from "@/modules/uploads/file-check";
+import { type StaffWhatsAppState, whatsappForApplicant, whatsappReplyTarget } from "@/modules/whatsapp/contacts.service";
+import { CAPTION_MAX, queueConversationMessage } from "@/modules/whatsapp/outbox.service";
 import { DOCUMENT_KINDS } from "@/registration-engine/uploads";
 
 import {
@@ -56,7 +58,9 @@ export type MessagingFailure =
       reason: "not_found" | "forbidden" | "draft" | "no_customer" | "empty" | "too_long" | "key_conflict" | "storage_unavailable" | "storage_failed";
     }
   | { ok: false; reason: "rate_limited"; retryAfterSeconds: number }
-  | { ok: false; reason: "invalid_file"; message: string };
+  | { ok: false; reason: "invalid_file"; message: string }
+  | { ok: false; reason: "whatsapp_unavailable"; detail: "not_configured" | "not_connected" | "opted_out" | "window_closed" }
+  | { ok: false; reason: "whatsapp_caption_too_long" };
 
 export type SentMessage = { ok: true; message: MessageView; duplicate: boolean };
 
@@ -77,7 +81,8 @@ const hasCustomer = (app: { applicantUserId: string | null; applicant: { deleted
 
 type Sender =
   | { kind: "customer"; userId: string }
-  | { kind: "staff"; adminId: string; internal: boolean };
+  /** `whatsappContactId`: the reply also goes to the applicant's WhatsApp. */
+  | { kind: "staff"; adminId: string; internal: boolean; whatsappContactId?: string | null };
 
 /** The stored message, as the sender sees it; null when a reused key belongs to someone else's message. */
 async function readBack(messageId: string, sender: Sender): Promise<MessageView | null> {
@@ -119,6 +124,7 @@ async function deliver(
   }
 
   let uploadId: string | null = null;
+  let uploadIsImage = false;
   if (input.file) {
     const storage = getDocumentStorage();
     if (!storage) return { ok: false, reason: "storage_unavailable" };
@@ -134,6 +140,7 @@ async function deliver(
 
     uploadId = uuidv7();
     const file = checked.file;
+    uploadIsImage = file.resourceType === "IMAGE";
     const publicId = `${env.CLOUDINARY_FOLDER}/applications/${application.reference}/messages/${uploadId}${file.resourceType === "RAW" ? `.${file.format}` : ""}`;
     await db.upload.create({
       data: {
@@ -161,11 +168,13 @@ async function deliver(
   }
 
   const internal = sender.kind === "staff" && sender.internal;
+  const whatsappContactId = sender.kind === "staff" && !internal ? (sender.whatsappContactId ?? null) : null;
   const stored = await db.$transaction(async (tx) => {
     const conversation = await ensureConversation(tx, application.id);
     const appended = await appendMessage(tx, {
       conversationId: conversation.id,
-      channel: "PORTAL",
+      channel: whatsappContactId ? "WHATSAPP" : "PORTAL",
+      deliveryStatus: whatsappContactId ? "QUEUED" : null,
       author: sender.kind === "customer" ? { type: "CUSTOMER", userId: sender.userId } : { type: "STAFF", adminId: sender.adminId },
       visibility: internal ? "INTERNAL" : "CUSTOMER",
       body: text,
@@ -176,6 +185,14 @@ async function deliver(
     if (uploadId) {
       await tx.upload.update({ where: { id: uploadId }, data: { status: "ATTACHED", expiresAt: null } });
       await tx.messageAttachment.create({ data: { messageId: appended.id, uploadId } });
+    }
+    if (whatsappContactId) {
+      await queueConversationMessage(tx, {
+        contactId: whatsappContactId,
+        applicationId: application.id,
+        conversationMessageId: appended.id,
+        kind: uploadId ? (uploadIsImage ? "IMAGE" : "DOCUMENT") : "TEXT",
+      });
     }
     await publishEvent(tx, {
       type: "conversation.message_created",
@@ -196,7 +213,7 @@ async function deliver(
           meta: input.meta,
           requestId: input.requestId,
           // Never the text: it can hold personal details.
-          metadata: { reference: application.reference, messageId: appended.id, attachment: Boolean(uploadId) },
+          metadata: { reference: application.reference, messageId: appended.id, attachment: Boolean(uploadId), whatsapp: Boolean(whatsappContactId) },
         },
         tx,
       );
@@ -391,9 +408,10 @@ async function staffConversationRow(actor: StaffActor, conversationId: string) {
 }
 
 /** One conversation, when this staff member may see it. */
-export async function staffConversation(actor: StaffActor, conversationId: string): Promise<StaffConversation | null> {
+export async function staffConversation(actor: StaffActor, conversationId: string): Promise<(StaffConversation & { whatsapp: StaffWhatsAppState | null }) | null> {
   const row = await staffConversationRow(actor, conversationId);
-  return row ? toStaffConversation(row) : null;
+  if (!row) return null;
+  return { ...toStaffConversation(row), whatsapp: hasCustomer(row.application) ? await whatsappForApplicant(row.application) : null };
 }
 
 /**
@@ -419,14 +437,25 @@ export async function staffThread(actor: StaffActor, conversationId: string, pag
 export async function sendStaffMessage(
   actor: StaffActor,
   conversationId: string,
-  input: SendInput & { internal: boolean },
+  input: SendInput & { internal: boolean; whatsapp?: boolean },
 ): Promise<SentMessage | MessagingFailure> {
   if (!actor.permissions.has("conversations.reply")) return { ok: false, reason: "forbidden" };
   if (input.internal && !actor.permissions.has("notes.write")) return { ok: false, reason: "forbidden" };
   const row = await staffConversationRow(actor, conversationId);
   if (!row) return { ok: false, reason: "not_found" };
   if (!input.internal && !hasCustomer(row.application)) return { ok: false, reason: "no_customer" };
-  return deliver(row.application, { kind: "staff", adminId: actor.adminId, internal: input.internal }, input);
+  let whatsappContactId: string | null = null;
+  if (input.whatsapp && !input.internal) {
+    // A retry of a message already stored is answered from the store, whatever WhatsApp's state now.
+    const retry = input.clientKey ? await getDb().conversationMessage.count({ where: { clientKey: input.clientKey, conversationId } }) : 0;
+    if (retry === 0) {
+      const target = await whatsappReplyTarget(row.application);
+      if (!target.ok) return { ok: false, reason: "whatsapp_unavailable", detail: target.reason };
+      if (input.file && cleanMessageBody(input.body).length > CAPTION_MAX) return { ok: false, reason: "whatsapp_caption_too_long" };
+      whatsappContactId = target.contactId;
+    }
+  }
+  return deliver(row.application, { kind: "staff", adminId: actor.adminId, internal: input.internal, whatsappContactId }, input);
 }
 
 export async function markStaffRead(actor: StaffActor, conversationId: string): Promise<boolean> {

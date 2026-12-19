@@ -14,6 +14,8 @@ import { requireAdmin } from "@/lib/auth/session";
 import { listFailedEvents } from "@/modules/events/events.service";
 import { emailsQuery } from "@/modules/notifications/contracts";
 import { listOutbox } from "@/modules/notifications/outbox";
+import { listWhatsAppDeliveries } from "@/modules/whatsapp/outbox.service";
+import { TEMPLATE_PURPOSES } from "@/modules/whatsapp/template-rules";
 
 export const metadata: Metadata = { title: "Deliveries" };
 
@@ -21,12 +23,51 @@ const STATUS_LABELS = { PENDING: "Waiting", SENDING: "Sending", SENT: "Sent", FA
 const STATUS_TONE = { PENDING: "neutral", SENDING: "progress", SENT: "success", FAILED: "warning", DEAD: "danger" } as const;
 const TABS = [undefined, "FAILED", "DEAD", "PENDING", "SENT"] as const;
 
+const WA_LABELS = {
+  QUEUED: "Waiting",
+  PROCESSING: "Sending",
+  ACCEPTED: "Accepted by WhatsApp",
+  SENT: "Sent",
+  DELIVERED: "Delivered",
+  READ: "Read",
+  FAILED: "Failed",
+  REJECTED: "Rejected",
+  CANCELLED: "Cancelled",
+} as const;
+const WA_TONE = {
+  QUEUED: "neutral",
+  PROCESSING: "progress",
+  ACCEPTED: "progress",
+  SENT: "progress",
+  DELIVERED: "success",
+  READ: "success",
+  FAILED: "danger",
+  REJECTED: "danger",
+  CANCELLED: "neutral",
+} as const;
+/** What each failure code means, in words staff can act on. */
+const WA_FAILURES: Record<string, string> = {
+  template_unavailable: "No approved template is in use for this message.",
+  window_closed: "The applicant had not written in the last 24 hours.",
+  opted_out: "The applicant turned WhatsApp off.",
+  not_connected: "The applicant disconnected WhatsApp.",
+  expired: "Waited more than two days; not sent late.",
+  undeliverable: "WhatsApp could not deliver to this number.",
+  rate_limited: "WhatsApp asked us to slow down; retrying.",
+  auth_failed: "WhatsApp refused our access token; check WHATSAPP_ACCESS_TOKEN.",
+  provider_unavailable: "WhatsApp was unavailable; retrying.",
+  timeout: "WhatsApp did not answer in time; retrying.",
+  interrupted: "Sending was interrupted; it may or may not have gone.",
+};
+const purposeLabel = (purpose: string | null) =>
+  purpose ? (TEMPLATE_PURPOSES[purpose as keyof typeof TEMPLATE_PURPOSES] ?? (purpose.startsWith("system.") ? "Automatic reply" : purpose)) : "Staff reply";
+
 async function Deliveries({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const [admin, query] = await Promise.all([requireAdmin(), searchParams]);
   if (!admin.permissions.has("notifications.manage")) return <NoAccess what="deliveries" />;
   const parsed = emailsQuery.safeParse({ ...query, pageSize: "25" });
   const filters = parsed.success ? parsed.data : emailsQuery.parse({ pageSize: "25" });
-  const [emails, events] = await Promise.all([listOutbox(filters), listFailedEvents({ page: 1, pageSize: 50 })]);
+  const [emails, events, whatsapp] = await Promise.all([listOutbox(filters), listFailedEvents({ page: 1, pageSize: 50 }), listWhatsAppDeliveries({ page: 1, pageSize: 25 })]);
 
   return (
     <>
@@ -90,6 +131,58 @@ async function Deliveries({ searchParams }: { searchParams: Promise<SearchParams
                   <TableCell className="font-mono text-xs">{event.lastError ?? "—"}</TableCell>
                   <TableCell>
                     <RetryButton url={`/api/v1/admin/events/${event.id}/retry`} label={event.type} />
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        )}
+      </section>
+
+      <section aria-labelledby="whatsapp-deliveries" className="mb-8 flex flex-col gap-3">
+        <div>
+          <h2 id="whatsapp-deliveries" className="text-lg font-bold">
+            WhatsApp messages
+          </h2>
+          <p className="text-sm text-slate-600">
+            The latest 25. &ldquo;Accepted&rdquo; means WhatsApp took the message; delivered and read come only from WhatsApp itself.{" "}
+            <Link href="/admin/settings/whatsapp" className="font-semibold text-brand-700 underline-offset-2 hover:underline">
+              WhatsApp setup and templates
+            </Link>
+          </p>
+        </div>
+        {whatsapp.items.length === 0 ? (
+          <p className="text-sm text-slate-600">No WhatsApp messages yet.</p>
+        ) : (
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Message</TableHead>
+                <TableHead>To</TableHead>
+                <TableHead>State</TableHead>
+                <TableHead>Queued</TableHead>
+                <TableHead>
+                  <span className="sr-only">Actions</span>
+                </TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {whatsapp.items.map((message) => (
+                <TableRow key={message.id}>
+                  <TableCell className="text-sm">
+                    {purposeLabel(message.purpose)}
+                    {message.reference ? <span className="block font-mono text-xs text-slate-500">{message.reference}</span> : null}
+                  </TableCell>
+                  <TableCell className="text-sm">{message.to}</TableCell>
+                  <TableCell>
+                    <Badge tone={WA_TONE[message.status]}>{WA_LABELS[message.status]}</Badge>
+                    {message.failureCode ? <span className="mt-1 block text-xs text-slate-500">{WA_FAILURES[message.failureCode] ?? message.failureCode}</span> : null}
+                  </TableCell>
+                  <TableCell className="text-sm">{formatDateTime(message.createdAt.toISOString())}</TableCell>
+                  <TableCell>
+                    {message.status === "FAILED" || message.status === "REJECTED" || message.status === "CANCELLED" ? (
+                      <RetryButton url={`/api/v1/admin/whatsapp/messages/${message.id}/retry`} label={`WhatsApp to ${message.to}`} />
+                    ) : null}
                   </TableCell>
                 </TableRow>
               ))}

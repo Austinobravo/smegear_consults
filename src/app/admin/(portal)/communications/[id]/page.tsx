@@ -1,4 +1,4 @@
-import { ArrowLeft, ExternalLink, Mail, Phone, UserRound } from "lucide-react";
+import { ArrowLeft, ExternalLink, Mail, MessageCircle, Phone, UserRound } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -8,7 +8,7 @@ import { NoAccess } from "@/components/admin/admin-page";
 import { ConversationControls } from "@/components/admin/conversation-controls";
 import { formatDateTime } from "@/components/admin/format";
 import { AssignmentPanel } from "@/components/admin/review/assignment-panel";
-import { MessageThread, type ThreadPage } from "@/components/messages/thread";
+import { MessageThread, type ThreadPage, type ThreadWhatsApp } from "@/components/messages/thread";
 import { Badge, StatusBadge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/states";
@@ -36,6 +36,8 @@ async function Conversation({ params }: { params: PageProps<"/admin/communicatio
   const canNote = admin.permissions.has("notes.write");
   const initial = JSON.parse(JSON.stringify(thread)) as ThreadPage;
   const app = conversation.application;
+  const wa = conversation.whatsapp;
+  const whatsapp: ThreadWhatsApp | null = wa ? { ...wa, windowOpenUntil: wa.windowOpenUntil?.toISOString() ?? null } : null;
 
   return (
     <div className="flex flex-col gap-5">
@@ -71,6 +73,7 @@ async function Conversation({ params }: { params: PageProps<"/admin/communicatio
             canReply={canReply && (conversation.canMessageCustomer || canNote)}
             canNote={canNote}
             replyBlockedReason={conversation.channelNote}
+            whatsapp={whatsapp}
             emptyText={conversation.canMessageCustomer ? "No messages yet. Write to the applicant below." : "No notes yet."}
           />
           {!canReply ? <p className="text-sm text-slate-600">You can read this conversation. Replying needs permission to message applicants.</p> : null}
@@ -94,6 +97,12 @@ async function Conversation({ params }: { params: PageProps<"/admin/communicatio
                 <p className="flex items-center gap-2 text-slate-700">
                   <Phone aria-hidden="true" className="size-4 shrink-0 text-slate-400" />
                   {app.applicant.phone}
+                </p>
+              ) : null}
+              {wa ? (
+                <p className="flex items-center gap-2 text-slate-700">
+                  <MessageCircle aria-hidden="true" className="size-4 shrink-0 text-slate-400" />
+                  {!wa.connected ? "WhatsApp not connected" : wa.optedOut ? `WhatsApp ${wa.phone ?? ""} · turned off` : `WhatsApp ${wa.phone ?? ""}`}
                 </p>
               ) : null}
               {!app.applicant.hasAccount ? <p className="text-xs text-slate-500">No SME GEAR account: they cannot read messages here.</p> : null}

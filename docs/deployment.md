@@ -125,6 +125,8 @@ run repeatedly or late.
 | `/api/cron/cleanup-uploads` | hourly | Deletes expired, failed and removed files from Cloudinary |
 | `/api/cron/purge-expired` | daily | Deletes sessions, codes and links more than 30 days past expiry |
 
+`process-outbox` also processes stored WhatsApp webhooks, sends queued WhatsApp messages and deletes old webhook rows.
+
 On a Linux server, crontab works:
 
 ```cron
@@ -363,6 +365,28 @@ with `401`.
 
 The scheduler stores your `CRON_SECRET`. That secret can only trigger these idempotent jobs, but if you
 stop using the service, rotate it (section 11).
+
+### 13.7a WhatsApp (optional)
+
+WhatsApp stays off until `WHATSAPP_ENABLED=true`. Cost: Meta charges per template message outside the 24-hour
+window; replies inside the window are free. Check Meta's current pricing for Nigeria before going live. Nothing else is paid.
+
+1. In [Meta for Developers](https://developers.facebook.com), create a Business app with the WhatsApp product, connected
+   to a verified Meta Business account, and add the business phone number.
+2. Create a System User with `whatsapp_business_messaging` and `whatsapp_business_management` and generate a
+   permanent token. Never use the 24-hour test token in production.
+3. Set in Vercel (Production only, never `NEXT_PUBLIC_`): `WHATSAPP_ENABLED=true`, `WHATSAPP_MODE=live`,
+   `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_BUSINESS_ACCOUNT_ID`, `WHATSAPP_APP_SECRET` (App
+   settings → Basic), `WHATSAPP_VERIFY_TOKEN` (any random string of 16+ characters, e.g. `openssl rand -hex 24`) and
+   `WHATSAPP_BUSINESS_NUMBER` (E.164, e.g. `+2348012345678`). Redeploy.
+4. In the app's WhatsApp → Configuration, set the callback URL to `https://<domain>/api/webhooks/whatsapp` with the
+   same verify token, and subscribe to the `messages` field.
+5. In `/admin/settings/whatsapp`, check that it says ready, submit the draft templates (from `npm run db:seed`), then
+   "Sync with Meta" after approval (usually minutes to a day). Send a test message to your own number.
+6. Connect your own customer account from `/account/notifications` and reply to yourself from a conversation.
+
+The cron-job.org `process-outbox` job already covers WhatsApp retries. To rotate the access token or app secret,
+replace the variable and redeploy; codes and connected numbers are unaffected.
 
 ### 13.8 Your own domain, and moving to Pro
 

@@ -127,6 +127,27 @@ export const envSchema = z
       .default(8 * 1024 * 1024),
     SIGNED_URL_TTL_SECONDS: z.coerce.number().int().min(30).max(3600).default(300),
     STAGED_UPLOAD_TTL_HOURS: z.coerce.number().int().min(1).max(168).default(24),
+
+    // WhatsApp (Meta Cloud API, direct). Off unless enabled; the site works the same without it.
+    WHATSAPP_ENABLED: z.stringbool().default(false),
+    /** `mock`: nothing reaches Meta; sends succeed with made-up ids (development and tests only). */
+    WHATSAPP_MODE: z.enum(["live", "mock"]).default("live"),
+    WHATSAPP_ACCESS_TOKEN: optionalString,
+    WHATSAPP_PHONE_NUMBER_ID: optionalString,
+    WHATSAPP_BUSINESS_ACCOUNT_ID: optionalString,
+    WHATSAPP_APP_SECRET: optionalString,
+    WHATSAPP_VERIFY_TOKEN: optionalString,
+    WHATSAPP_API_VERSION: z
+      .string()
+      .trim()
+      .regex(/^v\d+\.\d+$/, 'must look like "v26.0"')
+      .default("v26.0"),
+    /** The business's WhatsApp number in international form (+234…), for the "message us" link customers use to connect. */
+    WHATSAPP_BUSINESS_NUMBER: z.preprocess(
+      (value) => (typeof value === "string" ? value.replace(/[\s\-().]/g, "") : value),
+      z.string().regex(/^\+[1-9]\d{7,14}$/, "must be an international number such as +2348031234567").optional(),
+    ),
+    WHATSAPP_GRAPH_URL: z.url().default("https://graph.facebook.com"),
   })
   .superRefine((env, ctx) => {
     if (env.AUTH_SECRET === env.ADMIN_AUTH_SECRET) {
@@ -146,6 +167,10 @@ export const envSchema = z
     }
 
     if (env.NODE_ENV !== "production") return;
+
+    if (env.WHATSAPP_MODE === "mock") {
+      ctx.addIssue({ code: "custom", path: ["WHATSAPP_MODE"], message: "must be live in production" });
+    }
 
     // Production: integrations are mandatory and transport must be secure.
     const required = [

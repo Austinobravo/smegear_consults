@@ -36,12 +36,20 @@ export const staffMessageBody = z
     body: text,
     clientKey,
     internal: z.boolean().default(false).meta({ description: "An internal note: never shown to the applicant (needs notes.write)." }),
+    whatsapp: z.boolean().default(false).meta({
+      description:
+        "Also send the reply to the applicant's WhatsApp. Only when they connected WhatsApp, have not opted out, and wrote there in the last 24 hours (409 WHATSAPP_UNAVAILABLE otherwise). With a file, the text is the caption (up to 1024 characters).",
+    }),
   })
   .meta({ id: "StaffSendMessageRequest" });
 
 /** Multipart fields arrive as strings. */
 export const staffMessageFields = staffMessageBody.extend({
   internal: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((v) => v === "true"),
+  whatsapp: z
     .enum(["true", "false"])
     .default("false")
     .transform((v) => v === "true"),
@@ -117,6 +125,21 @@ export const staffConversationView = z
     }),
   })
   .meta({ id: "Conversation" });
+
+export const staffWhatsAppView = z
+  .strictObject({
+    connected: z.boolean(),
+    optedOut: z.boolean(),
+    phone: z.string().nullable().meta({ description: "Masked, e.g. +234 803 ••• 4567." }),
+    windowOpenUntil: z.iso.datetime().nullable().meta({ description: "Free-form WhatsApp replies are possible until then; null when closed." }),
+  })
+  .meta({ id: "ConversationWhatsApp" });
+
+export const staffConversationDetail = staffConversationView
+  .extend({
+    whatsapp: staffWhatsAppView.nullable().meta({ description: "Null when WhatsApp is off, or the applicant has no account (partner and guest applications)." }),
+  })
+  .meta({ id: "ConversationDetail" });
 
 export const inboxItem = staffConversationView
   .extend({

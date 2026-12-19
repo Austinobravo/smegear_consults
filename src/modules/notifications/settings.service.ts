@@ -11,6 +11,7 @@ import {
   findRule,
   NOTIFICATION_RULES,
   type RuleAudience,
+  type RuleChannel,
   ruleKey,
   STAFF_TOPICS,
   type StaffTopic,
@@ -26,14 +27,16 @@ type Client = Prisma.TransactionClient | ReturnType<typeof getDb>;
 
 // ─── Rules ───────────────────────────────────────────────────────────────────
 
-export type RuleSet = { allows(event: string, audience: RuleAudience): boolean };
+export type RuleSet = { allows(event: string, audience: RuleAudience, channel?: RuleChannel): boolean };
 
 /** The rules as they stand, read once per use (a handful of rows). */
 export async function loadRules(db: Client = getDb()): Promise<RuleSet> {
   const stored = new Map((await db.notificationRule.findMany({ select: { event: true, audience: true, channel: true, enabled: true } })).map((r) => [ruleKey(r), r.enabled]));
   return {
-    allows(event, audience) {
-      const rule = findRule(event, audience);
+    allows(event, audience, channel = "EMAIL") {
+      const rule = findRule(event, audience, channel);
+      // A channel with no rule for the event does not carry it.
+      if (!rule && channel !== "EMAIL") return false;
       // Not in the catalogue: an email the rules do not cover is sent as before.
       if (!rule) return true;
       if (rule.locked) return true;
@@ -64,7 +67,7 @@ export async function listRules() {
   });
 }
 
-export type RuleChange = { event: string; audience: RuleAudience; channel: "EMAIL"; enabled: boolean };
+export type RuleChange = { event: string; audience: RuleAudience; channel: RuleChannel; enabled: boolean };
 
 /** Applies rule changes. Unknown and locked rules are refused, and nothing is saved. Audited. */
 export async function updateRules(
@@ -79,7 +82,7 @@ export async function updateRules(
   }
   const db = getDb();
   const rules = await loadRules(db);
-  const effective = changes.filter((c) => rules.allows(c.event, c.audience) !== c.enabled);
+  const effective = changes.filter((c) => rules.allows(c.event, c.audience, c.channel) !== c.enabled);
   if (effective.length === 0) return { ok: true, changed: 0 };
   await db.$transaction(async (tx) => {
     for (const change of effective) {

@@ -5,11 +5,13 @@
  * with their default and nothing needs seeding.
  *
  * Applicants always get in-app notices on their dashboard; those are not configurable.
+ * WhatsApp rules apply only to applicants who connected WhatsApp to their account, and are
+ * never locked: the email is the essential copy.
  * Staff always get in-app notices; the email copies are personal preferences.
  */
 
 export type RuleAudience = "APPLICANT" | "TEAM_MAILBOX";
-export type RuleChannel = "EMAIL";
+export type RuleChannel = "EMAIL" | "WHATSAPP";
 
 export type RuleDefinition = {
   event: RuleEvent;
@@ -138,7 +140,24 @@ export const NOTIFICATION_RULES: readonly RuleDefinition[] = [
     description: "Every resubmission after corrections, to the team mailbox.",
     defaultEnabled: true,
   },
+  ...whatsappRules(),
 ];
+
+/** WhatsApp copies of applicant updates. Each needs an approved template for its purpose. */
+function whatsappRules(): RuleDefinition[] {
+  const rules: [RuleEvent, string, string, boolean][] = [
+    ["application.submitted", "Application received", "Their reference, on submission.", true],
+    ["application.resubmitted", "Corrections received", "Confirms that the applicant's corrections arrived.", false],
+    ["application.under_review", "Review started", "When the status moves to Under review.", true],
+    ["application.action_required", "Action needed", "That we need something; the details stay in their account.", true],
+    ["application.approved", "Approved", "When the application is approved.", true],
+    ["application.rejected", "Not approved", "That a decision is in their account (never the reason).", true],
+    ["application.completed", "Registration completed", "When the registration is complete.", true],
+    ["application.cancelled", "Application cancelled", "When an application is cancelled.", false],
+    ["conversation.staff_replied", "New message from our team", "That a reply is waiting (never the text), unless the reply itself went on WhatsApp.", true],
+  ];
+  return rules.map(([event, label, description, defaultEnabled]) => ({ event, audience: "APPLICANT", channel: "WHATSAPP", label, description, defaultEnabled }));
+}
 
 export const ruleKey = (rule: { event: string; audience: string; channel: string }) => `${rule.event}|${rule.audience}|${rule.channel}`;
 

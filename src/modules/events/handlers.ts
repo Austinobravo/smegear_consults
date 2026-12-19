@@ -5,6 +5,7 @@ import { listAssignableStaff } from "@/modules/assignments/assignment.service";
 import { enqueueEmails } from "@/modules/notifications/outbox";
 import { STAFF_TOPIC_FOR_NOTICE } from "@/modules/notifications/rules";
 import { customerWantsEmail, loadRules, staffOptedIn, staffWantingEmail } from "@/modules/notifications/settings.service";
+import { notifyApplicantOnWhatsApp } from "@/modules/whatsapp/notify";
 import { STATUS_META } from "@/registration-engine/status";
 
 import { type EventSummary, type HandlerRegistry, processEvents, type StoredEvent } from "./events.service";
@@ -102,7 +103,7 @@ async function messageCreated(event: StoredEvent<"conversation.message_created">
   const { messageId, author, internal } = event.payload;
   if (internal || !event.applicationId) return;
   const db = getDb();
-  const message = await db.conversationMessage.findUnique({ where: { id: messageId }, select: { createdAt: true, conversationId: true } });
+  const message = await db.conversationMessage.findUnique({ where: { id: messageId }, select: { createdAt: true, conversationId: true, channel: true } });
   if (!message) return;
   const app = await db.registrationApplication.findUnique({
     where: { id: event.applicationId },
@@ -150,17 +151,20 @@ async function messageCreated(event: StoredEvent<"conversation.message_created">
     },
   });
   if (earlierUnread > 0) return;
+  // The reply itself went to their WhatsApp: no separate alert.
+  if (message.channel === "WHATSAPP") return;
   // The organisation's rule, then the applicant's own choice.
-  if (!(await loadRules(db)).allows("conversation.staff_replied", "APPLICANT")) return;
-  if (!(await customerWantsEmail(customer.id, "message_replies", db))) return;
-  await enqueueEmails(db, [
-    {
-      template: "conversation.staff_replied",
-      to: customer.email,
-      dedupeKey: `${event.id}:email`,
-      payload: { name: customer.fullName || "there", reference: app.reference, serviceName: app.service.name, applicationId: app.id },
-    },
-  ]);
+  if ((await loadRules(db)).allows("conversation.staff_replied", "APPLICANT") && (await customerWantsEmail(customer.id, "message_replies", db))) {
+    await enqueueEmails(db, [
+      {
+        template: "conversation.staff_replied",
+        to: customer.email,
+        dedupeKey: `${event.id}:email`,
+        payload: { name: customer.fullName || "there", reference: app.reference, serviceName: app.service.name, applicationId: app.id },
+      },
+    ]);
+  }
+  await notifyApplicantOnWhatsApp(event, "conversation.staff_replied");
 }
 
 const CHANNEL_WORDS = { customer: "from a customer", partner: "from an API partner", staff: "by staff" } as const;
@@ -187,7 +191,7 @@ async function newSubmission(event: StoredEvent<"application.submitted">): Promi
 }
 
 export const EVENT_HANDLERS: HandlerRegistry = {
-  "application.submitted": [newSubmission],
+  "application.submitted": [newSubmission, (event) => notifyApplicantOnWhatsApp(event).then(() => undefined)],
   "application.assigned": [
     async (event) => {
       if (!event.applicationId) return;
@@ -217,9 +221,11 @@ export const EVENT_HANDLERS: HandlerRegistry = {
   ],
   "conversation.message_created": [messageCreated],
   "application.resubmitted": [
+    (event) => notifyApplicantOnWhatsApp(event).then(() => undefined),
     (event) => tellAssignee(event, (where) => ({ type: "staff.resubmitted", title: "Corrections received", body: `${where}: the applicant sent their corrections.` })),
   ],
   "application.status_changed": [
+    (event) => notifyApplicantOnWhatsApp(event).then(() => undefined),
     (event) =>
       tellAssignee(event, (where) => ({
         type: "staff.status_changed",

@@ -5,6 +5,7 @@ import { pageArgs, pageMeta } from "@/lib/api/pagination";
 import { generateToken, hashPassword } from "@/lib/crypto";
 import { getDb } from "@/lib/db/client";
 import type { RequestMeta } from "@/lib/security/request-meta";
+import { contactPhone } from "@/modules/whatsapp/contacts.service";
 import { recordAudit } from "@/modules/audit/audit.service";
 import { listMessages, type MessageView } from "@/modules/conversations/conversations.service";
 import { enqueueEmails, scheduleOutboxDelivery } from "@/modules/notifications/outbox";
@@ -98,6 +99,7 @@ export async function exportCustomerData(userId: string, meta?: RequestMeta) {
     });
   }
 
+  const whatsapp = await db.whatsAppContact.findUnique({ where: { userId }, select: { id: true, phone: true, verifiedAt: true, optedOutAt: true } });
   await recordAudit({ actorType: "USER", actorId: userId, action: "privacy.data_exported", entityType: "User", entityId: userId, meta });
   return {
     exportedAt: new Date().toISOString(),
@@ -111,6 +113,13 @@ export async function exportCustomerData(userId: string, meta?: RequestMeta) {
       createdAt: user.createdAt.toISOString(),
     },
     consents: consents.map((c) => ({ ...c, grantedAt: c.grantedAt.toISOString(), withdrawnAt: c.withdrawnAt?.toISOString() ?? null })),
+    whatsapp: whatsapp
+      ? {
+          phone: contactPhone(whatsapp),
+          connectedAt: whatsapp.verifiedAt?.toISOString() ?? null,
+          optedOutAt: whatsapp.optedOutAt?.toISOString() ?? null,
+        }
+      : null,
     applications: withAnswers,
     notifications: notifications.map((n) => ({ ...n, readAt: n.readAt?.toISOString() ?? null, createdAt: n.createdAt.toISOString() })),
     privacyRequests: requests.map((r) => ({
@@ -290,6 +299,9 @@ export async function completeDeletion(
       await tx.userSession.deleteMany({ where: { userId: user.id } });
       await tx.verificationToken.deleteMany({ where: { userId: user.id } });
       await tx.notification.deleteMany({ where: { userId: user.id } });
+      // The WhatsApp number and its message log; conversation messages stay with the applications.
+      await tx.whatsAppContact.deleteMany({ where: { userId: user.id } });
+      await tx.whatsAppLinkCode.deleteMany({ where: { userId: user.id } });
     }
 
     await enqueueEmails(tx, [

@@ -6,7 +6,7 @@ export const notificationRuleView = z
   .strictObject({
     event: z.string().meta({ description: "e.g. application.under_review" }),
     audience: z.enum(["APPLICANT", "TEAM_MAILBOX"]),
-    channel: z.enum(["EMAIL"]),
+    channel: z.enum(["EMAIL", "WHATSAPP"]),
     label: z.string(),
     description: z.string(),
     locked: z.boolean().meta({ description: "Essential service email: always sent, cannot be turned off." }),
@@ -24,7 +24,7 @@ export const notificationRulesBody = z
         z.strictObject({
           event: z.string().max(80),
           audience: z.enum(["APPLICANT", "TEAM_MAILBOX"]),
-          channel: z.literal("EMAIL").default("EMAIL"),
+          channel: z.enum(["EMAIL", "WHATSAPP"]).default("EMAIL"),
           enabled: z.boolean(),
         }),
       )

@@ -20,7 +20,7 @@ import { GET as customerMessagesGet, POST as customerMessagesPost } from "@/app/
 import { POST as createRoute } from "@/app/api/v1/registrations/route";
 import { setDocumentStorage } from "@/lib/storage";
 import { PRIVACY_POLICY_VERSION } from "@/modules/authentication/policy";
-import { inboxItem, messagePage, messageView, staffConversationView } from "@/modules/conversations/contracts";
+import { inboxItem, messagePage, messageView, staffConversationDetail } from "@/modules/conversations/contracts";
 import { customerUnreadTotal, inboxCounts } from "@/modules/conversations/messaging.service";
 import { processDueEvents } from "@/modules/events/handlers";
 import type { RegistrationActor } from "@/modules/registrations/actor";
@@ -123,7 +123,7 @@ describe("messages between applicants and staff", () => {
     expect(item).toMatchObject({ awaiting: "STAFF", unread: 2, canMessageCustomer: true, preview: { authorType: "CUSTOMER", text: "Also, can I add a partner later?" } });
     expect(await inboxCounts({ adminId: officer.adminId, permissions: officer.permissions })).toMatchObject({ needsReply: 1, unread: 1, mineNeedsReply: 1 });
     const detail = await call(conversationGet, { params: { id } });
-    expect(staffConversationView.safeParse(detail.body!.data).success).toBe(true);
+    expect(staffConversationDetail.safeParse(detail.body!.data).success).toBe(true);
     expect(JSON.stringify(detail.body!.data)).not.toMatch(/nin|bvn/i);
 
     // An internal note, then a reply.

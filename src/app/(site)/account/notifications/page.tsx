@@ -7,6 +7,7 @@ import { Pagination, type SearchParams } from "@/components/admin/pagination";
 import { Container } from "@/components/marketing/section";
 import { Reveal } from "@/components/motion/reveal";
 import { SettingsForm } from "@/components/notifications/settings-form";
+import { WhatsAppConnect } from "@/components/notifications/whatsapp-connect";
 import { MarkAllNoticesRead } from "@/components/portal/mark-notices-read";
 import { PortalHeader } from "@/components/portal/portal-header";
 import { EmptyState, Skeleton } from "@/components/ui/states";
@@ -15,6 +16,7 @@ import { requireCustomer } from "@/lib/auth/session";
 import { cn } from "@/lib/utils";
 import { listCustomerNotices } from "@/modules/notifications/customer-notices";
 import { getPreferences } from "@/modules/notifications/settings.service";
+import { customerWhatsApp } from "@/modules/whatsapp/contacts.service";
 
 export const metadata: Metadata = { title: "Notifications", robots: { index: false, follow: false } };
 
@@ -26,9 +28,10 @@ const noticeHref = (notice: { applicationId: string | null; type: string }) =>
 async function NotificationsContent({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const [customer, query] = await Promise.all([requireCustomer("/account/notifications"), searchParams]);
   const page = Math.max(1, Math.min(10_000, Number.parseInt(String(query.page ?? "1"), 10) || 1));
-  const [{ notices, unread, meta }, preferences] = await Promise.all([
+  const [{ notices, unread, meta }, preferences, whatsapp] = await Promise.all([
     listCustomerNotices(customer.userId, { page, pageSize: 20 }),
     getPreferences({ userId: customer.userId }),
+    customerWhatsApp(customer.userId),
   ]);
 
   return (
@@ -87,6 +90,14 @@ async function NotificationsContent({ searchParams }: { searchParams: Promise<Se
             endpoint="/api/v1/me/notification-preferences"
             legend="Optional emails"
           />
+          {whatsapp.available || whatsapp.connected ? (
+            <section aria-labelledby="whatsapp-title" className="mt-4 flex flex-col gap-3 rounded-2xl bg-white p-5 ring-1 ring-slate-200">
+              <h2 id="whatsapp-title" className="text-lg font-bold">
+                WhatsApp
+              </h2>
+              <WhatsAppConnect connected={whatsapp.connected} phone={whatsapp.phone} />
+            </section>
+          ) : null}
         </section>
       </div>
     </div>

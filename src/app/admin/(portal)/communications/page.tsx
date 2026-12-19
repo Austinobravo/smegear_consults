@@ -16,6 +16,7 @@ import { cn } from "@/lib/utils";
 import { inboxQuery } from "@/modules/conversations/contracts";
 import { INBOX_VIEW_LABELS, INBOX_VIEWS, type InboxView } from "@/modules/conversations/inbox-views";
 import { inboxCounts, listInbox } from "@/modules/conversations/messaging.service";
+import { countUnmatched } from "@/modules/whatsapp/admin.service";
 
 export const metadata: Metadata = { title: "Communications" };
 
@@ -37,8 +38,8 @@ async function Conversations({ searchParams }: { searchParams: Promise<SearchPar
   const parsed = inboxQuery.safeParse({ ...query, pageSize: "25" });
   const filters = parsed.success ? parsed.data : inboxQuery.parse({ pageSize: "25" });
   const actor = { adminId: admin.adminId, permissions: admin.permissions };
-  const [result, counts] = await Promise.all([listInbox(actor, filters), inboxCounts(actor)]);
   const seesAll = admin.permissions.has("conversations.read_all");
+  const [result, counts, unmatched] = await Promise.all([listInbox(actor, filters), inboxCounts(actor), seesAll ? countUnmatched() : Promise.resolve(0)]);
   const views = seesAll ? INBOX_VIEWS : INBOX_VIEWS.filter((v) => v !== "unassigned" && v !== "mine");
   const badge: Partial<Record<InboxView, number>> = { needs_reply: counts.needsReply, unread: counts.unread, mine: counts.mineNeedsReply };
 
@@ -50,6 +51,13 @@ async function Conversations({ searchParams }: { searchParams: Promise<SearchPar
           seesAll
             ? "Every conversation with applicants. Internal notes are never shown to them."
             : "Conversations on applications assigned to you. Internal notes are never shown to applicants."
+        }
+        actions={
+          seesAll && unmatched > 0 ? (
+            <Link href="/admin/communications/whatsapp" className="rounded-full bg-accent-100 px-3 py-1.5 text-sm font-semibold text-accent-900 ring-1 ring-accent-300 hover:bg-accent-200">
+              {unmatched} WhatsApp {unmatched === 1 ? "message" : "messages"} to file
+            </Link>
+          ) : null
         }
       />
 

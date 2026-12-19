@@ -175,6 +175,35 @@ enum DeliveryStatus {
   CANCELLED
 }
 
+enum WhatsAppDirection {
+  INBOUND
+  OUTBOUND
+}
+
+enum WhatsAppMessageKind {
+  TEXT
+  TEMPLATE
+  IMAGE
+  DOCUMENT
+  OTHER
+}
+
+/// DRAFT → SUBMITTED (to Meta) → APPROVED or REJECTED. ACTIVE is the approved template in use for its purpose.
+enum WhatsAppTemplateStatus {
+  DRAFT
+  SUBMITTED
+  APPROVED
+  REJECTED
+  ACTIVE
+  ARCHIVED
+}
+
+enum WhatsAppTemplateCategory {
+  UTILITY
+  MARKETING
+  AUTHENTICATION
+}
+
 enum DomainEventStatus {
   PENDING
   PROCESSING
@@ -237,6 +266,8 @@ model User {
   applications       RegistrationApplication[]
   notifications      Notification[]
   notificationPrefs  NotificationPreference[]
+  whatsAppContact    WhatsAppContact?
+  whatsAppLinkCodes  WhatsAppLinkCode[]
   consents           ConsentRecord[]
   uploads            Upload[]
   statusChanges      RegistrationStatusHistory[]
@@ -323,6 +354,7 @@ model AdminUser {
   notifications         Notification[]
   notificationPrefs     NotificationPreference[]
   rulesEdited           NotificationRule[]          @relation("NotificationRuleEditor")
+  whatsAppTemplates     WhatsAppTemplate[]          @relation("WhatsAppTemplateEditor")
   uploads               Upload[]
   documentsReviewed     RegistrationDocument[]      @relation("DocumentReviewedBy")
   documentsIssued       RegistrationDocument[]      @relation("DocumentIssuedBy")
@@ -615,6 +647,7 @@ model RegistrationApplication {
   assignments       ApplicationAssignment[]
   conversation      Conversation?
   events            DomainEvent[]
+  whatsAppMessages  WhatsAppMessage[]
 
   guestApplicant     GuestApplicant?
   businessDetail     BusinessDetail?
@@ -727,6 +760,7 @@ model ConversationMessage {
   authorUser   User?               @relation(fields: [authorUserId], references: [id], onDelete: SetNull)
   authorAdmin  AdminUser?          @relation(fields: [authorAdminId], references: [id], onDelete: SetNull)
   attachments  MessageAttachment[]
+  whatsApp     WhatsAppMessage?
 
   @@unique([channel, providerMessageId])
   @@unique([conversationId, clientKey])
@@ -1090,6 +1124,7 @@ model Upload {
   application       RegistrationApplication? @relation(fields: [applicationId], references: [id], onDelete: SetNull)
   document          RegistrationDocument?
   messageAttachment MessageAttachment?
+  whatsAppMessage   WhatsAppMessage?
 
   @@index([status, expiresAt])
   @@index([ownerUserId])
@@ -1282,6 +1317,150 @@ model NotificationPreference {
   @@unique([userId, topic, channel])
   @@unique([adminId, topic, channel])
   @@map("notification_preferences")
+}
+
+// ─── WhatsApp ───────────────────────────────────────────────────────────────
+
+/// A WhatsApp number we have heard from or linked. Linked to a customer only after they proved
+/// they hold the number (a code from their signed-in account, sent from that WhatsApp); knowing a
+/// number never links it.
+model WhatsAppContact {
+  id            String    @id @default(uuid(7))
+  /// HMAC blind index of the E.164 number's digits.
+  phoneIndex    String    @unique
+  /// encrypted E.164 number
+  phone         String
+  /// encrypted WhatsApp profile name, as the sender set it
+  profileName   String?
+  userId        String?   @unique
+  verifiedAt    DateTime?
+  /// Set by STOP or by disconnecting; nothing is sent while set.
+  optedOutAt    DateTime?
+  /// Opens Meta's 24-hour customer-service window.
+  lastInboundAt DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  user     User?             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages WhatsAppMessage[]
+
+  @@map("whatsapp_contacts")
+}
+
+/// A one-time code a signed-in customer sends from WhatsApp to connect that number. Only its HMAC is stored.
+model WhatsAppLinkCode {
+  id        String    @id @default(uuid(7))
+  userId    String
+  codeHash  String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("whatsapp_link_codes")
+}
+
+/// A webhook delivery from Meta, stored before it is handled so it is handled once, and retried if handling fails.
+model WhatsAppWebhookEvent {
+  id            String            @id @default(uuid(7))
+  /// SHA-256 of the raw body: Meta's retries of the same delivery are stored once.
+  bodyHash      String            @unique
+  /// encrypted raw body (phone numbers and message text); deleted after 30 days
+  payload       String
+  status        DomainEventStatus @default(PENDING)
+  attempts      Int               @default(0)
+  nextAttemptAt DateTime          @default(now())
+  lockedAt      DateTime?
+  lockedBy      String?
+  lastError     String?
+  processedAt   DateTime?
+  receivedAt    DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+
+  @@index([status, nextAttemptAt])
+  @@index([receivedAt])
+  @@map("whatsapp_webhook_events")
+}
+
+/// Every WhatsApp message in or out, keyed by Meta's message id. Outbound rows are the send queue;
+/// inbound rows from numbers we cannot match wait here (applicationId null) for staff to link.
+model WhatsAppMessage {
+  id                    String              @id @default(uuid(7))
+  direction             WhatsAppDirection
+  kind                  WhatsAppMessageKind
+  contactId             String
+  applicationId         String?
+  /// The conversation message this is the WhatsApp copy of (or, inbound, was stored as).
+  conversationMessageId String?             @unique
+  templateId            String?
+  /// The notification it carries, e.g. application.submitted.
+  purpose               String?
+  /// encrypted JSON: template values, or the text of an unmatched inbound message
+  content               String?
+  /// A file received with an unmatched inbound message, attached when staff link it.
+  uploadId              String?             @unique
+  providerMessageId     String?             @unique
+  /// Outbound only; null for inbound.
+  status                DeliveryStatus?
+  failureCode           String?
+  attempts              Int                 @default(0)
+  nextAttemptAt         DateTime?
+  lockedAt              DateTime?
+  /// Provider time of the latest status applied, so an older status never overwrites a newer one.
+  statusAt              DateTime?
+  sentAt                DateTime?
+  deliveredAt           DateTime?
+  readAt                DateTime?
+  failedAt              DateTime?
+  /// Outbound: one message per notification, however often it is queued.
+  dedupeKey             String?             @unique
+  dismissedAt           DateTime?
+  linkedAt              DateTime?
+  createdAt             DateTime            @default(now())
+  updatedAt             DateTime            @updatedAt
+
+  contact             WhatsAppContact          @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  application         RegistrationApplication? @relation(fields: [applicationId], references: [id], onDelete: SetNull)
+  conversationMessage ConversationMessage?     @relation(fields: [conversationMessageId], references: [id], onDelete: SetNull)
+  template            WhatsAppTemplate?        @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  upload              Upload?                  @relation(fields: [uploadId], references: [id], onDelete: SetNull)
+
+  @@index([status, nextAttemptAt])
+  @@index([contactId, createdAt])
+  @@index([applicationId, createdAt])
+  @@index([direction, applicationId, dismissedAt, createdAt])
+  @@map("whatsapp_messages")
+}
+
+/// A message template for business-initiated messages (outside the 24-hour window). The body uses
+/// named variables such as {{customerName}}; they become {{1}}, {{2}}… for Meta.
+model WhatsAppTemplate {
+  id                 String                   @id @default(uuid(7))
+  /// The notification it is for, e.g. application.submitted. At most one ACTIVE per purpose (partial unique index).
+  purpose            String
+  name               String
+  language           String                   @default("en")
+  category           WhatsAppTemplateCategory @default(UTILITY)
+  status             WhatsAppTemplateStatus   @default(DRAFT)
+  body               String
+  providerTemplateId String?
+  /// Meta's own status word, as last synced (APPROVED, PENDING, REJECTED, PAUSED, DISABLED…).
+  providerStatus     String?
+  rejectionReason    String?
+  submittedAt        DateTime?
+  lastSyncedAt       DateTime?
+  updatedById        String?
+  createdAt          DateTime                 @default(now())
+  updatedAt          DateTime                 @updatedAt
+
+  updatedBy AdminUser?        @relation("WhatsAppTemplateEditor", fields: [updatedById], references: [id], onDelete: SetNull)
+  messages  WhatsAppMessage[]
+
+  @@unique([name, language])
+  @@index([purpose, status])
+  @@map("whatsapp_templates")
 }
 
 model Notification {

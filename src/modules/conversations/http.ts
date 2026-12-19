@@ -10,6 +10,13 @@ import { MULTIPART_OVERHEAD_BYTES, readMultipart } from "@/lib/http/body";
 import { MESSAGE_MAX_LENGTH } from "./cursor";
 import type { MessageFile, MessagingFailure } from "./messaging.service";
 
+const WHATSAPP_REASONS = {
+  not_configured: "WhatsApp is not switched on.",
+  not_connected: "The applicant has not connected WhatsApp to their account.",
+  opted_out: "The applicant has turned WhatsApp messages off.",
+  window_closed: "The applicant has not written on WhatsApp in the last 24 hours, so only the portal reply is possible. They get a WhatsApp alert to read it.",
+} as const;
+
 /** Maps messaging failures to API errors. */
 export function messagingError(result: MessagingFailure): ApiError {
   switch (result.reason) {
@@ -35,6 +42,10 @@ export function messagingError(result: MessagingFailure): ApiError {
       return new ApiError(429, "RATE_LIMITED", "Too many files. Please wait and try again.", { headers: { "Retry-After": String(result.retryAfterSeconds) } });
     case "invalid_file":
       return new ApiError(422, "INVALID_FILE", result.message, { errors: [{ path: "file", message: result.message }] });
+    case "whatsapp_unavailable":
+      return new ApiError(409, "WHATSAPP_UNAVAILABLE", WHATSAPP_REASONS[result.detail], { errors: [{ path: "whatsapp", message: WHATSAPP_REASONS[result.detail] }] });
+    case "whatsapp_caption_too_long":
+      return validationFailed([{ path: "body", message: "WhatsApp allows 1024 characters with a file. Shorten the message, or send the file separately." }]);
   }
 }
 

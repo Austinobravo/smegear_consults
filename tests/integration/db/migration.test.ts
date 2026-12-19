@@ -392,4 +392,27 @@ describe("database constraints", () => {
       /conversation_messages_author_check/,
     );
   });
+
+  it("keeps WhatsApp delivery states honest and one template in use per purpose", async () => {
+    const contactId = id();
+    await db.query(`INSERT INTO whatsapp_contacts (id, "phoneIndex", phone, "updatedAt") VALUES ($1, $2, 'enc', now())`, [contactId, id()]);
+    // An outbound message without a status, or an inbound one with a status, is refused.
+    await expectRejected(
+      `INSERT INTO whatsapp_messages (id, direction, kind, "contactId", "updatedAt") VALUES ($1, 'OUTBOUND', 'TEXT', $2, now())`,
+      [id(), contactId],
+      /whatsapp_messages_status_check/,
+    );
+    await expectRejected(
+      `INSERT INTO whatsapp_messages (id, direction, kind, "contactId", status, "updatedAt") VALUES ($1, 'INBOUND', 'TEXT', $2, 'SENT', now())`,
+      [id(), contactId],
+      /whatsapp_messages_status_check/,
+    );
+    await db.query(`INSERT INTO whatsapp_templates (id, purpose, name, body, status, "updatedAt") VALUES ($1, 'test.purpose', 'one', 'Hi there', 'ACTIVE', now())`, [id()]);
+    await expectRejected(
+      `INSERT INTO whatsapp_templates (id, purpose, name, body, status, "updatedAt") VALUES ($1, 'test.purpose', 'two', 'Hi there', 'ACTIVE', now())`,
+      [id()],
+      /whatsapp_templates_active_purpose_key/,
+    );
+    await db.query(`INSERT INTO whatsapp_templates (id, purpose, name, body, status, "updatedAt") VALUES ($1, 'test.purpose', 'three', 'Hi there', 'APPROVED', now())`, [id()]);
+  });
 });

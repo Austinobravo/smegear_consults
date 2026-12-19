@@ -15,12 +15,15 @@ test.describe("notification settings", () => {
 
     await page.goto("/admin/settings/notifications");
     await expect(page.getByRole("heading", { level: 1, name: "Notification settings" })).toBeVisible(SLOW);
-    // Essential emails cannot be switched off.
-    await expect(page.getByRole("checkbox", { name: /Action needed/ })).toBeDisabled();
-    await expect(page.getByRole("checkbox", { name: /Action needed/ })).toBeChecked();
+    // Essential emails cannot be switched off; the WhatsApp message for the same event can.
+    const applicants = page.getByRole("region", { name: "Emails to applicants" });
+    await expect(applicants.getByRole("checkbox", { name: /Action needed/ })).toBeDisabled();
+    await expect(applicants.getByRole("checkbox", { name: /Action needed/ })).toBeChecked();
+    const whatsapp = page.getByRole("region", { name: "WhatsApp messages to applicants" });
+    await expect(whatsapp.getByRole("checkbox", { name: /Action needed/ })).toBeEnabled();
+    await expect(whatsapp.getByRole("checkbox", { name: /Action needed/ })).toBeChecked();
     await expectAccessible(page);
 
-    const applicants = page.getByRole("region", { name: "Emails to applicants" });
     const review = applicants.getByRole("checkbox", { name: /Review started/ });
     await review.uncheck();
     await expect(applicants.getByText("1 unsaved change")).toBeVisible();

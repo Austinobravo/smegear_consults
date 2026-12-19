@@ -7,7 +7,7 @@ import { createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto
  * produces the same output.
  */
 
-export type BlindIndexDomain = "nin" | "bvn";
+export type BlindIndexDomain = "nin" | "bvn" | "phone";
 
 function hmacHex(key: string, domain: string, value: string): string {
   return createHmac("sha256", Buffer.from(key, "base64")).update(`${domain}\u0000${value}`, "utf8").digest("hex");

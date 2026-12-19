@@ -5,6 +5,7 @@ import type { RequestMeta } from "@/lib/security/request-meta";
 import { recordAudit } from "@/modules/audit/audit.service";
 
 import type { StaffApplicationSummary } from "./dto";
+import { WAITING_ON_LABELS } from "@/modules/events/waiting-on";
 
 /**
  * Staff review tools that do not change the application's status: internal
@@ -127,6 +128,8 @@ const CSV_COLUMNS = [
   ["Created", (r) => r.createdAt],
   ["Submitted", (r) => r.submittedAt ?? ""],
   ["Decided", (r) => r.decidedAt ?? ""],
+  ["Assigned to", (r) => r.assignee?.fullName ?? ""],
+  ["Waiting on", (r) => WAITING_ON_LABELS[r.waitingOn]],
 ] as const satisfies readonly (readonly [string, (row: StaffApplicationSummary) => string])[];
 
 /**

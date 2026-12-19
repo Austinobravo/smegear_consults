@@ -6,14 +6,16 @@ import { Suspense } from "react";
 import { AdminPageHeader, NoAccess } from "@/components/admin/admin-page";
 import { CHANNEL_LABELS, formatDate } from "@/components/admin/format";
 import { Pagination, type SearchParams, withQuery } from "@/components/admin/pagination";
-import { StatusBadge } from "@/components/ui/badge";
+import { Badge, StatusBadge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/input";
 import { EmptyState, Skeleton } from "@/components/ui/states";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { requireAdmin } from "@/lib/auth/session";
 import { getApiClientName } from "@/modules/administration/admin-api.service";
-import { APPLICATION_CHANNELS, staffListQuery } from "@/modules/registrations/contracts";
+import { listAssignableStaff } from "@/modules/assignments/assignment.service";
+import { WAITING_ON_LABELS } from "@/modules/events/waiting-on";
+import { APPLICATION_CHANNELS, assigneeFilter, staffListQuery } from "@/modules/registrations/contracts";
 import { listStaffApplications } from "@/modules/registrations/queries";
 import { serviceCatalogue } from "@/registration-engine/catalogue";
 import { APPLICATION_STATUSES, STATUS_META } from "@/registration-engine/status";
@@ -33,11 +35,15 @@ async function Applications({ searchParams }: { searchParams: Promise<SearchPara
   if (!admin.permissions.has("registrations.read")) return <NoAccess what="applications" />;
   const parsed = staffListQuery.safeParse(query);
   const filters = parsed.success ? parsed.data : staffListQuery.parse({});
-  const result = await listStaffApplications({
-    ...filters,
-    createdFrom: filters.createdFrom ? new Date(`${filters.createdFrom}T00:00:00Z`) : undefined,
-    createdTo: filters.createdTo ? new Date(`${filters.createdTo}T00:00:00Z`) : undefined,
-  });
+  const [result, staff] = await Promise.all([
+    listStaffApplications({
+      ...filters,
+      createdFrom: filters.createdFrom ? new Date(`${filters.createdFrom}T00:00:00Z`) : undefined,
+      createdTo: filters.createdTo ? new Date(`${filters.createdTo}T00:00:00Z`) : undefined,
+      assignedAdminId: assigneeFilter(filters.assignee, admin.adminId),
+    }),
+    listAssignableStaff(),
+  ]);
   const selectedStatuses = filters.status ?? [];
   const partnerName = filters.partner ? ((await getApiClientName(filters.partner)) ?? "Unknown partner") : null;
   const exportHref = withQuery("/api/v1/admin/registrations/export", query, { page: undefined, pageSize: undefined });
@@ -115,7 +121,33 @@ async function Applications({ searchParams }: { searchParams: Promise<SearchPara
             ))}
           </Select>
         </label>
-        <label className="flex flex-col gap-1 text-sm font-medium text-slate-700 sm:col-span-2 lg:col-span-2">
+        <label className="flex flex-col gap-1 text-sm font-medium text-slate-700">
+          Assigned to
+          <Select name="assignee" defaultValue={filters.assignee ?? ""}>
+            <option value="">Anyone</option>
+            <option value="me">Me</option>
+            <option value="unassigned">Unassigned</option>
+            {staff
+              .filter((member) => member.id !== admin.adminId)
+              .map((member) => (
+                <option key={member.id} value={member.id}>
+                  {member.fullName}
+                </option>
+              ))}
+          </Select>
+        </label>
+        <label className="flex flex-col gap-1 text-sm font-medium text-slate-700">
+          Waiting on
+          <Select name="waitingOn" defaultValue={filters.waitingOn ?? ""}>
+            <option value="">Anyone</option>
+            {(["STAFF", "CUSTOMER", "AUTHORITY", "NONE"] as const).map((value) => (
+              <option key={value} value={value}>
+                {WAITING_ON_LABELS[value]}
+              </option>
+            ))}
+          </Select>
+        </label>
+        <label className="flex flex-col gap-1 text-sm font-medium text-slate-700">
           Sort
           <Select name="sort" defaultValue={filters.sort}>
             {SORTS.map(([value, label]) => (
@@ -126,7 +158,7 @@ async function Applications({ searchParams }: { searchParams: Promise<SearchPara
           </Select>
         </label>
         {filters.partner ? <input type="hidden" name="partner" value={filters.partner} /> : null}
-        <div className="flex flex-wrap items-end gap-2 sm:col-span-2 lg:col-span-3 lg:justify-end">
+        <div className="flex flex-wrap items-end gap-2 sm:col-span-2 lg:col-span-2 lg:justify-end">
           {partnerName ? (
             <Link
               href={withQuery("/admin/applications", query, { partner: undefined, page: undefined })}
@@ -158,6 +190,7 @@ async function Applications({ searchParams }: { searchParams: Promise<SearchPara
               <TableHead>Applicant</TableHead>
               <TableHead>Service</TableHead>
               <TableHead>Status</TableHead>
+              <TableHead>Assigned to</TableHead>
               <TableHead>Channel</TableHead>
               <TableHead>Submitted</TableHead>
             </TableRow>
@@ -177,6 +210,10 @@ async function Applications({ searchParams }: { searchParams: Promise<SearchPara
                 <TableCell className="whitespace-nowrap">{app.service.name}</TableCell>
                 <TableCell>
                   <StatusBadge status={app.status} />
+                  {app.waitingOn !== "NONE" ? <p className="mt-1 text-xs whitespace-nowrap text-slate-500">Waiting on {WAITING_ON_LABELS[app.waitingOn].toLowerCase()}</p> : null}
+                </TableCell>
+                <TableCell className="whitespace-nowrap">
+                  {app.assignee ? (app.assignee.id === admin.adminId ? "You" : app.assignee.fullName) : <Badge tone="warning">Unassigned</Badge>}
                 </TableCell>
                 <TableCell>{CHANNEL_LABELS[app.channel]}</TableCell>
                 <TableCell className="whitespace-nowrap">{app.submittedAt ? formatDate(app.submittedAt) : <span className="text-slate-400">Not yet</span>}</TableCell>

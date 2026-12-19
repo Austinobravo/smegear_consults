@@ -1,0 +1,170 @@
+import "server-only";
+
+import { randomUUID } from "node:crypto";
+
+import type { ActorType, ApplicationStatus, Prisma } from "@/generated/prisma/client";
+import { getDb } from "@/lib/db/client";
+import { log } from "@/lib/log";
+
+/**
+ * The domain event outbox. A business change and the event describing it are written in
+ * one transaction, so a rolled-back change publishes nothing and a committed one is never
+ * lost, whatever happens to email or WhatsApp afterwards. A worker then hands each event
+ * to its handlers (src/modules/events/handlers.ts), which decide who hears about it.
+ * Handlers must be idempotent: delivery is at least once.
+ */
+
+type Client = Prisma.TransactionClient | ReturnType<typeof getDb>;
+
+export type AssignmentReason = "assigned" | "reassigned" | "unassigned" | "staff_deactivated" | "access_removed";
+export type SubmissionChannel = "customer" | "partner" | "staff";
+
+/** Every event type and its payload. Payloads hold ids, statuses and labels only, never personal data. */
+export type EventPayloads = {
+  "application.submitted": { reference: string; channel: SubmissionChannel };
+  "application.resubmitted": { reference: string; channel: SubmissionChannel };
+  "application.status_changed": { reference: string; from: ApplicationStatus; to: ApplicationStatus };
+  "application.assigned": { reference: string; adminId: string | null; previousAdminId: string | null; reason: AssignmentReason };
+};
+export type EventType = keyof EventPayloads;
+
+export type EventActor = { type: ActorType; id: string | null };
+
+export type PublishInput<T extends EventType> = {
+  type: T;
+  /** Unique per business occurrence (e.g. `history:<status history id>`). A repeat is ignored. */
+  key: string;
+  applicationId?: string | null;
+  actor: EventActor;
+  payload: EventPayloads[T];
+  correlationId?: string | null;
+};
+
+/**
+ * Records an event inside the caller's transaction. A repeated key is skipped
+ * (ON CONFLICT DO NOTHING), which does not abort the surrounding transaction.
+ */
+export async function publishEvent<T extends EventType>(db: Client, input: PublishInput<T>): Promise<void> {
+  await db.domainEvent.createMany({
+    data: [
+      {
+        type: input.type,
+        eventKey: input.key,
+        applicationId: input.applicationId ?? null,
+        actorType: input.actor.type,
+        actorId: input.actor.id,
+        payload: input.payload as Prisma.InputJsonValue,
+        correlationId: input.correlationId?.slice(0, 100) ?? null,
+      },
+    ],
+    skipDuplicates: true,
+  });
+}
+
+/** What a handler receives: the stored event, typed by its `type`. */
+export type StoredEvent<T extends EventType = EventType> = {
+  id: string;
+  type: T;
+  applicationId: string | null;
+  actorType: ActorType;
+  actorId: string | null;
+  payload: EventPayloads[T];
+  correlationId: string | null;
+  createdAt: Date;
+};
+
+export type EventHandler<T extends EventType> = (event: StoredEvent<T>) => Promise<void>;
+export type HandlerRegistry = { [T in EventType]?: readonly EventHandler<T>[] };
+
+/** Minutes to wait after the 1st, 2nd, … failed attempt. */
+export const EVENT_RETRY_BACKOFF_MINUTES = [1, 5, 15, 60, 240] as const;
+export const EVENT_MAX_ATTEMPTS = EVENT_RETRY_BACKOFF_MINUTES.length + 1;
+/** A claim older than this belongs to a worker that stopped; the event is retried. */
+export const EVENT_STALE_CLAIM_MINUTES = 10;
+/** Processed events are deleted after this many days, abandoned ones after EVENT_RETAIN_DEAD_DAYS. */
+export const EVENT_RETAIN_DONE_DAYS = 30;
+export const EVENT_RETAIN_DEAD_DAYS = 90;
+
+export type EventSummary = { claimed: number; done: number; retrying: number; dead: number };
+
+/**
+ * Runs due events through their handlers. Each event is claimed with a conditional
+ * update, so several workers can run at once without handling the same event twice
+ * concurrently. An event without handlers is simply marked done.
+ */
+export async function processEvents(
+  handlers: HandlerRegistry,
+  { limit = 25, now = new Date() }: { limit?: number; now?: Date } = {},
+): Promise<EventSummary> {
+  const db = getDb();
+  const workerId = randomUUID();
+  const staleBefore = new Date(now.getTime() - EVENT_STALE_CLAIM_MINUTES * 60_000);
+  const candidates = await db.domainEvent.findMany({
+    where: {
+      OR: [
+        { status: { in: ["PENDING", "FAILED"] }, nextAttemptAt: { lte: now } },
+        { status: "PROCESSING", lockedAt: { lt: staleBefore } },
+      ],
+    },
+    select: { id: true, status: true, attempts: true },
+    // Oldest first, so the events of one application are handled in the order they happened.
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    take: limit,
+  });
+
+  const summary: EventSummary = { claimed: 0, done: 0, retrying: 0, dead: 0 };
+  for (const candidate of candidates) {
+    const { count } = await db.domainEvent.updateMany({
+      where: { id: candidate.id, status: candidate.status, attempts: candidate.attempts },
+      data: { status: "PROCESSING", lockedAt: now, lockedBy: workerId, attempts: { increment: 1 } },
+    });
+    if (count === 0) continue; // Another worker took it.
+    summary.claimed++;
+    const attempt = candidate.attempts + 1;
+    const mine = { id: candidate.id, lockedBy: workerId };
+    const event = (await db.domainEvent.findUniqueOrThrow({
+      where: { id: candidate.id },
+      select: { id: true, type: true, applicationId: true, actorType: true, actorId: true, payload: true, correlationId: true, createdAt: true },
+    })) as unknown as StoredEvent;
+
+    try {
+      const list = (handlers[event.type] ?? []) as readonly EventHandler<EventType>[];
+      for (const handle of list) await handle(event);
+      await db.domainEvent.updateMany({ where: mine, data: { status: "DONE", processedAt: new Date(), lastError: null, lockedAt: null, lockedBy: null } });
+      summary.done++;
+    } catch (error) {
+      const giveUp = attempt >= EVENT_MAX_ATTEMPTS;
+      const delay = EVENT_RETRY_BACKOFF_MINUTES[Math.min(attempt - 1, EVENT_RETRY_BACKOFF_MINUTES.length - 1)]!;
+      // Only the error class is stored: messages can quote data.
+      const errorClass = (error as Error)?.name ?? "Error";
+      await db.domainEvent.updateMany({
+        where: mine,
+        data: {
+          status: giveUp ? "DEAD" : "FAILED",
+          lastError: errorClass.slice(0, 100),
+          nextAttemptAt: new Date(now.getTime() + delay * 60_000),
+          lockedAt: null,
+          lockedBy: null,
+        },
+      });
+      log.warn("events.handler_failed", { eventId: event.id, type: event.type, attempt, errorClass, gaveUp: giveUp, correlationId: event.correlationId });
+      if (giveUp) summary.dead++;
+      else summary.retrying++;
+    }
+  }
+  return summary;
+}
+
+/** Deletes handled and abandoned events once they are no longer useful for tracing. */
+export async function purgeEvents(now = new Date()): Promise<number> {
+  const day = 86_400_000;
+  const { count } = await getDb().domainEvent.deleteMany({
+    where: {
+      OR: [
+        { status: "DONE", processedAt: { lt: new Date(now.getTime() - EVENT_RETAIN_DONE_DAYS * day) } },
+        { status: "DEAD", updatedAt: { lt: new Date(now.getTime() - EVENT_RETAIN_DEAD_DAYS * day) } },
+      ],
+    },
+  });
+  return count;
+}

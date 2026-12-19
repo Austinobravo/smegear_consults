@@ -1,7 +1,7 @@
 import { readQuery } from "@/lib/api/body";
 import { defineRoute } from "@/lib/api/route";
 import { recordAudit } from "@/modules/audit/audit.service";
-import { exportQuery } from "@/modules/registrations/contracts";
+import { assigneeFilter, exportQuery } from "@/modules/registrations/contracts";
 import { EXPORT_LIMIT, exportApplications } from "@/modules/registrations/queries";
 import { toCsv } from "@/modules/registrations/review.service";
 
@@ -15,6 +15,7 @@ export const GET = defineRoute({ auth: ["admin"], permission: "registrations.exp
     ...query,
     createdFrom: query.createdFrom ? new Date(`${query.createdFrom}T00:00:00Z`) : undefined,
     createdTo: query.createdTo ? new Date(`${query.createdTo}T00:00:00Z`) : undefined,
+    assignedAdminId: assigneeFilter(query.assignee, actor.adminId),
   });
   await recordAudit({
     actorType: "ADMIN",

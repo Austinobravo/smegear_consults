@@ -210,7 +210,36 @@ correction replaces the document; history is kept).
 *AdminActivity* is the `AuditLog` filtered to `actorType = ADMIN`. It is a repository query, not a second
 table, so events are never recorded twice.
 
-**Notification** (in-app): `userId`, `applicationId?`, `type`, `title`, `body`, `readAt`. Index `(userId, readAt, createdAt)`.
+**Notification** (in-app): `userId?` (a customer) or `adminId?` (a staff member), exactly one (CHECK constraint);
+`applicationId?`, `type`, `title`, `body`, `readAt`, `dedupeKey?` (unique; set on notices produced by a domain event, so
+handling an event twice never notifies twice). Indexes `(userId, readAt, createdAt)` and `(adminId, readAt, createdAt)`.
+
+**Assignment** (2026-12-19). `RegistrationApplication.assignedAdminId?` (null: the unassigned queue) and `assignedAt?`.
+**ApplicationAssignment** is the history: `applicationId`, `adminId?` (null: unassigned), `previousAdminId?`,
+`assignedById?` (null: done by the system), `reason` (`assigned | reassigned | unassigned | staff_deactivated |
+access_removed`), `note?`, `createdAt`. Append-only: a trigger refuses every update except the database clearing a
+deleted staff member's id; rows go with their application. Indexes `(applicationId, createdAt)`, `(adminId, createdAt)`.
+
+**Waiting on.** `RegistrationApplication.waitingOn` (`NONE | STAFF | CUSTOMER | AUTHORITY`) and `waitingOnSince?`, set
+from the status on every change (`src/modules/events/waiting-on.ts`); the time restarts only when it becomes someone
+else's move. Index `(waitingOn, waitingOnSince)`. Follow-up and SLA clocks (Phase 5) read these.
+
+**Conversation**: one per application (`applicationId` unique), `status` (`OPEN | RESOLVED`), `priority`,
+`assignedAdminId?` (kept equal to the application's), `lastMessageAt`, `lastCustomerMessageAt`, `lastStaffMessageAt`
+(customer-visible staff replies only), `resolvedAt`.
+**ConversationMessage**: `conversationId`, `channel` (`PORTAL | WHATSAPP | EMAIL | SYSTEM`), `authorType`
+(`CUSTOMER | STAFF | SYSTEM`) with `authorUserId?` / `authorAdminId?`, `visibility` (`CUSTOMER | INTERNAL`), `body`
+(**encrypted**, AES-256-GCM with the row id bound in, covered by key rotation), `deliveryStatus?`, `providerMessageId?`
+(unique per channel), `failureCode?`, `clientKey?` (unique per conversation: a retried send is stored once). CHECK
+constraints: a customer never writes as staff or writes an internal note; an internal note is never delivered on any
+channel. Index `(conversationId, createdAt, id)` for cursor pagination.
+**ConversationReadState**: `conversationId`, `userId?` or `adminId?` (exactly one), `lastReadAt` (never moves back).
+
+**DomainEvent** (event outbox): `type` (e.g. `application.status_changed`), `eventKey` (unique per occurrence),
+`applicationId?`, `actorType`, `actorId?`, `payload Json` (ids, statuses and labels only), `correlationId?` (the request
+id), `status` (`PENDING | PROCESSING | DONE | FAILED | DEAD`), `attempts`, `nextAttemptAt`, `lockedAt`, `lockedBy`,
+`lastError` (error class only), `processedAt`. Written in the business transaction; claimed by workers with a
+conditional update like the email outbox. Handled rows are deleted after 30 days, abandoned ones after 90.
 
 **EmailOutbox**: `template`, `toEmail`, `payload Json` (non-sensitive template variables only, validated
 per template), `status` (`PENDING | SENDING | SENT | FAILED | DEAD`), `attempts`, `nextAttemptAt`,
@@ -237,7 +266,8 @@ download), so `ACCESS` rows are not created; `RECTIFICATION` is reserved.
 
 Retention (implemented): expired or revoked sessions and used tokens are deleted after 30 days,
 idempotency records when they expire, idle rate-limit counters after a day, sent emails after 30 days and
-failed ones after 90, API request log rows after 30 days; encrypted answer snapshots are erased at the final decision.
+failed ones after 90, API request log rows after 30 days, handled domain events after 30 days and abandoned ones after
+90; encrypted answer snapshots are erased at the final decision. Conversation messages are kept with their application.
 
 Retention (not yet automated): anonymising applications in a final state once the legal retention period
 has passed (null the encrypted fields, delete the documents from Cloudinary, keep reference, service,

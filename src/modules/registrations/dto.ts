@@ -73,6 +73,8 @@ export const staffSummarySelect = {
   applicant: { select: { fullName: true, email: true } },
   guestApplicant: { select: { fullName: true, email: true } },
   businessDetail: { select: { organizationName: true, trademarkName: true } },
+  assignedAdmin: { select: { id: true, fullName: true } },
+  waitingOn: true,
 } satisfies Prisma.RegistrationApplicationSelect;
 
 type StaffSummaryRow = Prisma.RegistrationApplicationGetPayload<{ select: typeof staffSummarySelect }>;
@@ -85,6 +87,8 @@ export function toStaffSummary(row: StaffSummaryRow) {
     applicant: person ? { fullName: person.fullName, email: person.email } : null,
     businessName: row.businessDetail?.organizationName ?? row.businessDetail?.trademarkName ?? null,
     channel: row.createdByAdminId ? ("staff" as const) : row.apiClientId ? ("partner" as const) : ("customer" as const),
+    assignee: row.assignedAdmin ? { id: row.assignedAdmin.id, fullName: row.assignedAdmin.fullName } : null,
+    waitingOn: row.waitingOn,
   };
 }
 

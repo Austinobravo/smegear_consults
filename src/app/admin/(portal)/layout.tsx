@@ -1,3 +1,5 @@
+import { Bell } from "lucide-react";
+import Link from "next/link";
 import { Suspense } from "react";
 
 import { adminSignOutAction } from "@/app/admin/actions";
@@ -8,12 +10,25 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/states";
 import { requireAdmin } from "@/lib/auth/session";
 import { getAdminSummary } from "@/modules/administration/staff.service";
+import { staffUnreadCount } from "@/modules/notifications/staff-notices";
 
 async function StaffBadge() {
   const admin = await requireAdmin();
-  const summary = await getAdminSummary(admin.adminId);
+  const [summary, unread] = await Promise.all([getAdminSummary(admin.adminId), staffUnreadCount(admin.adminId)]);
   return (
     <div className="flex items-center gap-4">
+      <Link
+        href="/admin/notifications"
+        className="relative inline-flex size-10 items-center justify-center rounded-full text-white hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+        aria-label={unread > 0 ? `Notifications, ${unread} unread` : "Notifications"}
+      >
+        <Bell aria-hidden="true" className="size-5" />
+        {unread > 0 ? (
+          <span aria-hidden="true" className="absolute -top-0.5 -right-0.5 min-w-5 rounded-full bg-accent-500 px-1 text-center text-xs leading-5 font-bold text-brand-950">
+            {unread > 99 ? "99+" : unread}
+          </span>
+        ) : null}
+      </Link>
       <div className="hidden text-right sm:block">
         <p className="text-sm font-semibold text-white">{summary?.fullName}</p>
         <p className="text-xs text-brand-200">{summary?.roleName}</p>

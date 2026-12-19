@@ -335,11 +335,16 @@ export const staffCreateBody = z
   .refine((v) => Boolean(v.customerId) !== Boolean(v.applicant), { path: ["customerId"], message: "Send either customerId or applicant." })
   .meta({ id: "StaffCreateRegistrationRequest" });
 
+/** Whose move it is on an application (see src/modules/events/waiting-on.ts). */
+export const WAITING_ON = ["NONE", "STAFF", "CUSTOMER", "AUTHORITY"] as const;
+
 export const staffApplicationSummary = applicationSummary
   .extend({
     applicant: z.strictObject({ fullName: z.string(), email: z.string() }).nullable(),
     businessName: z.string().nullable(),
     channel: z.enum(["customer", "partner", "staff"]).meta({ description: "Who started it: the customer, an API partner, or staff." }),
+    assignee: z.strictObject({ id: z.uuid(), fullName: z.string() }).nullable().meta({ description: "The staff member responsible; null when unassigned." }),
+    waitingOn: z.enum(WAITING_ON).meta({ description: "Whose move it is: STAFF, CUSTOMER, AUTHORITY (an agency) or NONE." }),
   })
   .meta({ id: "StaffApplicationSummary" });
 
@@ -350,7 +355,20 @@ export type ApplicationChannel = (typeof APPLICATION_CHANNELS)[number];
 export const staffListQuery = listQuery.extend({
   channel: z.enum(APPLICATION_CHANNELS).optional().meta({ description: "Who started it: the customer, an API partner, or staff." }),
   partner: z.uuid("Invalid partner id.").optional().meta({ description: "Only applications created by this API partner (an API client id)." }),
+  assignee: z
+    .union([z.literal("me"), z.literal("unassigned"), z.uuid("Invalid staff id.")])
+    .optional()
+    .meta({ description: "`me`, `unassigned`, or a staff member's id." }),
+  waitingOn: z.enum(WAITING_ON).optional().meta({ description: "Only applications waiting on STAFF, CUSTOMER, AUTHORITY or NONE." }),
 });
+
+/** Turns the `assignee` filter into the column value it matches (undefined: no filter). */
+export function assigneeFilter(value: string | undefined, viewerAdminId: string): string | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === "me") return viewerAdminId;
+  if (value === "unassigned") return null;
+  return value;
+}
 
 export const exportQuery = staffListQuery.omit({ page: true, pageSize: true });
 

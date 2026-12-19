@@ -73,6 +73,7 @@ import { SERVICE_SLUGS, serviceCatalogue } from "@/registration-engine/catalogue
 import { serviceDefinitions } from "@/registration-engine/definitions";
 
 import { definitionJsonSchema } from "./definition-schema";
+import { assigneeBody, assigneeResponse, markNoticesReadBody, markNoticesReadResponse } from "@/modules/assignments/contracts";
 
 // registry.register() relies on the .openapi() method this adds to zod schemas (prototype patch, idempotent).
 extendZodWithOpenApi(z);
@@ -565,6 +566,20 @@ export const OPERATIONS: readonly Operation[] = [
   },
   {
     method: "put",
+    path: "/admin/registrations/{id}/assignee",
+    tag: "Admin",
+    summary: "Assign an application to a staff member",
+    description:
+      "Send a staff member's id, or `null` to move the application to the unassigned queue. The staff member must be active and able to open applications (422 otherwise). Closed applications (completed, rejected, cancelled) keep their last assignee (409 INVALID_STATUS). If someone else changed the assignment at the same moment the request fails with 409 CONFLICT. The new and previous assignee are notified in the staff portal. Audited, with an assignment history.",
+    auth: ["admin"],
+    permission: "registrations.assign",
+    params: idParams,
+    body: { schema: assigneeBody },
+    success: { status: 200, description: "Assigned, unassigned, or already that way (`changed: false`).", data: assigneeResponse },
+    errors: [400, 401, 403, 404, 409, 415, 422],
+  },
+  {
+    method: "put",
     path: "/admin/registrations/{id}/answers",
     tag: "Admin",
     summary: "Amend the submitted answers",
@@ -827,6 +842,17 @@ export const OPERATIONS: readonly Operation[] = [
     query: auditQuery,
     success: { status: 200, description: "A page of audit entries, newest first.", data: auditEntrySchema, list: true },
     errors: [401, 403, 422],
+  },
+  {
+    method: "post",
+    path: "/admin/notifications/read",
+    tag: "Admin",
+    summary: "Mark your staff notices read",
+    description: "Marks the given notices read, or all of them when `ids` is left out. Only ever the signed-in staff member's own notices.",
+    auth: ["admin"],
+    body: { schema: markNoticesReadBody },
+    success: { status: 200, description: "How many were marked read.", data: markNoticesReadResponse },
+    errors: [400, 401, 415, 422],
   },
   {
     method: "get",

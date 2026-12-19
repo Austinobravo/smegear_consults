@@ -1,6 +1,6 @@
 import "server-only";
 
-import type { ApplicationStatus, Prisma } from "@/generated/prisma/client";
+import type { ApplicationStatus, Prisma, WaitingOn } from "@/generated/prisma/client";
 import { pageArgs, pageMeta, parseSort } from "@/lib/api/pagination";
 import { getDb } from "@/lib/db/client";
 
@@ -39,6 +39,9 @@ export type ListFilters = {
   /** Staff only: who started the application, and which API partner. */
   channel?: "customer" | "partner" | "staff";
   partner?: string;
+  /** Staff only: a staff id, or null for the unassigned queue (resolve "me" first with assigneeFilter). */
+  assignedAdminId?: string | null;
+  waitingOn?: WaitingOn;
 };
 
 /** Mirrors the `channel` of a staff summary: staff-created wins, then partner, else customer. */
@@ -65,6 +68,8 @@ function listWhere(scope: ApplicationScope, filters: Omit<ListFilters, "page" | 
     ...(q ? { OR: searchConditions(scope, q) } : {}),
     ...(scope.kind === "staff" && filters.channel ? channelWhere(filters.channel) : {}),
     ...(scope.kind === "staff" && filters.partner ? { apiClientId: filters.partner } : {}),
+    ...(scope.kind === "staff" && filters.assignedAdminId !== undefined ? { assignedAdminId: filters.assignedAdminId } : {}),
+    ...(scope.kind === "staff" && filters.waitingOn ? { waitingOn: filters.waitingOn } : {}),
   };
 }
 
@@ -212,6 +217,10 @@ export async function staffContext(applicationId: string) {
       createdByAdmin: { select: { fullName: true } },
       apiClient: { select: { name: true } },
       applicantUserId: true,
+      assignedAdmin: { select: { id: true, fullName: true } },
+      assignedAt: true,
+      waitingOn: true,
+      waitingOnSince: true,
     },
   });
   if (!row) return null;
@@ -221,5 +230,9 @@ export async function staffContext(applicationId: string) {
     createdBy: row.createdByAdmin?.fullName ?? null,
     partner: row.apiClient?.name ?? null,
     customerId: row.applicantUserId,
+    assignee: row.assignedAdmin,
+    assignedAt: row.assignedAt,
+    waitingOn: row.waitingOn,
+    waitingOnSince: row.waitingOnSince,
   };
 }

@@ -115,6 +115,67 @@ enum ActorType {
   SYSTEM
 }
 
+/// Whose move it is on an application. Drives fair SLA clocks: time waiting on the customer
+/// or on an agency is never counted against staff.
+enum WaitingOn {
+  NONE
+  STAFF
+  CUSTOMER
+  AUTHORITY
+}
+
+enum ConversationStatus {
+  OPEN
+  RESOLVED
+}
+
+enum ConversationPriority {
+  LOW
+  NORMAL
+  HIGH
+  URGENT
+}
+
+enum MessageChannel {
+  PORTAL
+  WHATSAPP
+  EMAIL
+  SYSTEM
+}
+
+enum MessageAuthor {
+  CUSTOMER
+  STAFF
+  SYSTEM
+}
+
+/// INTERNAL messages are staff notes: never returned to customers, never sent on any channel.
+enum MessageVisibility {
+  CUSTOMER
+  INTERNAL
+}
+
+/// Delivery of an outbound message on an external channel, as far as the provider has confirmed it.
+enum DeliveryStatus {
+  QUEUED
+  PROCESSING
+  ACCEPTED
+  SENT
+  DELIVERED
+  READ
+  FAILED
+  REJECTED
+  CANCELLED
+}
+
+enum DomainEventStatus {
+  PENDING
+  PROCESSING
+  DONE
+  FAILED
+  DEAD
+}
+
 enum EmailStatus {
   PENDING
   SENDING
@@ -172,6 +233,8 @@ model User {
   uploads            Upload[]
   statusChanges      RegistrationStatusHistory[]
   dataRequests       DataSubjectRequest[]
+  messagesWritten    ConversationMessage[]
+  conversationReads  ConversationReadState[]
 
   @@map("users")
 }
@@ -233,22 +296,30 @@ model AdminUser {
   createdBy AdminUser?  @relation("AdminCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
   created   AdminUser[] @relation("AdminCreatedBy")
 
-  permissionOverrides AdminPermissionOverride[]
-  sessions            AdminSession[]              @relation("AdminSessionOwner")
-  revokedSessions     AdminSession[]              @relation("AdminSessionRevokedBy")
-  loginChallenges     AdminLoginChallenge[]
-  passwordTokens      AdminPasswordToken[]
-  apiClientsCreated   ApiClient[]
-  apiKeysCreated      ApiKey[]                    @relation("ApiKeyCreatedBy")
-  apiKeysRevoked      ApiKey[]                    @relation("ApiKeyRevokedBy")
-  applicationsCreated RegistrationApplication[]
-  uploads             Upload[]
-  documentsReviewed   RegistrationDocument[]      @relation("DocumentReviewedBy")
-  documentsIssued     RegistrationDocument[]      @relation("DocumentIssuedBy")
-  statusChanges       RegistrationStatusHistory[]
-  correctionRequests  CorrectionRequest[]
-  notes               ApplicationNote[]
-  dataRequestsHandled DataSubjectRequest[]
+  permissionOverrides   AdminPermissionOverride[]
+  sessions              AdminSession[]              @relation("AdminSessionOwner")
+  revokedSessions       AdminSession[]              @relation("AdminSessionRevokedBy")
+  loginChallenges       AdminLoginChallenge[]
+  passwordTokens        AdminPasswordToken[]
+  apiClientsCreated     ApiClient[]
+  apiKeysCreated        ApiKey[]                    @relation("ApiKeyCreatedBy")
+  apiKeysRevoked        ApiKey[]                    @relation("ApiKeyRevokedBy")
+  applicationsCreated   RegistrationApplication[]   @relation("ApplicationCreatedBy")
+  applicationsAssigned  RegistrationApplication[]   @relation("ApplicationAssignee")
+  assignmentsReceived   ApplicationAssignment[]     @relation("AssignmentAssignee")
+  assignmentsReleased   ApplicationAssignment[]     @relation("AssignmentPrevious")
+  assignmentsMade       ApplicationAssignment[]     @relation("AssignmentAssignedBy")
+  conversationsAssigned Conversation[]
+  messagesWritten       ConversationMessage[]
+  conversationReads     ConversationReadState[]
+  notifications         Notification[]
+  uploads               Upload[]
+  documentsReviewed     RegistrationDocument[]      @relation("DocumentReviewedBy")
+  documentsIssued       RegistrationDocument[]      @relation("DocumentIssuedBy")
+  statusChanges         RegistrationStatusHistory[]
+  correctionRequests    CorrectionRequest[]
+  notes                 ApplicationNote[]
+  dataRequestsHandled   DataSubjectRequest[]
 
   @@index([roleId])
   @@map("admin_users")
@@ -515,6 +586,12 @@ model RegistrationApplication {
   completedAt        DateTime?
   /// The number the agency assigned (BN, RC, IT, …), recorded by staff on completion.
   registrationNumber String?
+  /// The staff member responsible; null means it is in the unassigned queue.
+  assignedAdminId    String?
+  assignedAt         DateTime?
+  /// Set from the status on every change (see src/modules/events/waiting-on.ts).
+  waitingOn          WaitingOn @default(NONE)
+  waitingOnSince     DateTime?
   deletedAt          DateTime?
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
@@ -523,7 +600,11 @@ model RegistrationApplication {
   definitionVersion ServiceDefinitionVersion @relation(fields: [definitionVersionId], references: [id], onDelete: Restrict)
   applicant         User?                    @relation(fields: [applicantUserId], references: [id], onDelete: Restrict)
   apiClient         ApiClient?               @relation(fields: [apiClientId], references: [id], onDelete: Restrict)
-  createdByAdmin    AdminUser?               @relation(fields: [createdByAdminId], references: [id], onDelete: SetNull)
+  createdByAdmin    AdminUser?               @relation("ApplicationCreatedBy", fields: [createdByAdminId], references: [id], onDelete: SetNull)
+  assignedAdmin     AdminUser?               @relation("ApplicationAssignee", fields: [assignedAdminId], references: [id], onDelete: SetNull)
+  assignments       ApplicationAssignment[]
+  conversation      Conversation?
+  events            DomainEvent[]
 
   guestApplicant     GuestApplicant?
   businessDetail     BusinessDetail?
@@ -552,7 +633,147 @@ model RegistrationApplication {
   @@index([submittedAt])
   /// Staff drafts belong to their creator until submitted.
   @@index([createdByAdminId])
+  /// "My applications" and each staff member's workload.
+  @@index([assignedAdminId, status])
+  @@index([waitingOn, waitingOnSince])
   @@map("registration_applications")
+}
+
+/// Append-only history of who was responsible for an application, and why it changed.
+model ApplicationAssignment {
+  id              String   @id @default(uuid(7))
+  applicationId   String
+  /// Null: moved to the unassigned queue.
+  adminId         String?
+  previousAdminId String?
+  /// Null: done by the system (for example when a staff member was deactivated).
+  assignedById    String?
+  /// assigned | reassigned | unassigned | staff_deactivated | access_removed
+  reason          String
+  note            String?
+  createdAt       DateTime @default(now())
+
+  application   RegistrationApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  admin         AdminUser?              @relation("AssignmentAssignee", fields: [adminId], references: [id], onDelete: SetNull)
+  previousAdmin AdminUser?              @relation("AssignmentPrevious", fields: [previousAdminId], references: [id], onDelete: SetNull)
+  assignedBy    AdminUser?              @relation("AssignmentAssignedBy", fields: [assignedById], references: [id], onDelete: SetNull)
+
+  @@index([applicationId, createdAt])
+  @@index([adminId, createdAt])
+  @@map("application_assignments")
+}
+
+// ─── Conversations ──────────────────────────────────────────────────────────
+
+/// One thread per application, whatever channel each message came through.
+model Conversation {
+  id                    String               @id @default(uuid(7))
+  applicationId         String               @unique
+  status                ConversationStatus   @default(OPEN)
+  priority              ConversationPriority @default(NORMAL)
+  /// Follows the application's assignee.
+  assignedAdminId       String?
+  lastMessageAt         DateTime?
+  lastCustomerMessageAt DateTime?
+  lastStaffMessageAt    DateTime?
+  resolvedAt            DateTime?
+  createdAt             DateTime             @default(now())
+  updatedAt             DateTime             @updatedAt
+
+  application   RegistrationApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  assignedAdmin AdminUser?              @relation(fields: [assignedAdminId], references: [id], onDelete: SetNull)
+  messages      ConversationMessage[]
+  readStates    ConversationReadState[]
+
+  @@index([assignedAdminId, status, lastMessageAt])
+  @@index([status, lastMessageAt])
+  @@map("conversations")
+}
+
+model ConversationMessage {
+  id                String            @id @default(uuid(7))
+  conversationId    String
+  channel           MessageChannel
+  authorType        MessageAuthor
+  authorUserId      String?
+  authorAdminId     String?
+  visibility        MessageVisibility @default(CUSTOMER)
+  /// encrypted plain text (AES-256-GCM envelope)
+  body              String
+  /// Outbound messages on an external channel only; null for portal messages and notes.
+  deliveryStatus    DeliveryStatus?
+  /// The provider's id (e.g. the WhatsApp message id), unique per channel.
+  providerMessageId String?
+  failureCode       String?
+  /// The sender's idempotency key, so a retried send never stores the message twice.
+  clientKey         String?
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  authorUser   User?        @relation(fields: [authorUserId], references: [id], onDelete: SetNull)
+  authorAdmin  AdminUser?   @relation(fields: [authorAdminId], references: [id], onDelete: SetNull)
+
+  @@unique([channel, providerMessageId])
+  @@unique([conversationId, clientKey])
+  /// Cursor pagination: newest first, ties broken by id.
+  @@index([conversationId, createdAt, id])
+  @@map("conversation_messages")
+}
+
+/// How far each participant has read. Exactly one of userId and adminId is set (CHECK constraint).
+model ConversationReadState {
+  id             String   @id @default(uuid(7))
+  conversationId String
+  userId         String?
+  adminId        String?
+  lastReadAt     DateTime
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user         User?        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  admin        AdminUser?   @relation(fields: [adminId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, userId])
+  @@unique([conversationId, adminId])
+  @@index([adminId])
+  @@index([userId])
+  @@map("conversation_read_states")
+}
+
+// ─── Domain events ──────────────────────────────────────────────────────────
+
+/// Transactional event outbox: written in the same transaction as the change it describes,
+/// then dispatched by a worker (src/modules/events). Payloads carry ids and labels only.
+model DomainEvent {
+  id            String            @id @default(uuid(7))
+  /// e.g. application.submitted
+  type          String
+  /// Unique per business occurrence, so a retried transaction cannot publish it twice.
+  eventKey      String            @unique
+  applicationId String?
+  actorType     ActorType
+  actorId       String?
+  payload       Json
+  /// The request id that caused it, to trace an event from request to delivery.
+  correlationId String?
+  status        DomainEventStatus @default(PENDING)
+  attempts      Int               @default(0)
+  nextAttemptAt DateTime          @default(now())
+  lockedAt      DateTime?
+  lockedBy      String?
+  lastError     String?
+  processedAt   DateTime?
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+
+  application RegistrationApplication? @relation(fields: [applicationId], references: [id], onDelete: SetNull)
+
+  @@index([status, nextAttemptAt])
+  @@index([applicationId, createdAt])
+  @@index([type, createdAt])
+  @@map("domain_events")
 }
 
 /// Contact for applications made by API clients or staff without a customer account.
@@ -981,21 +1202,27 @@ model AuditLog {
   @@map("audit_logs")
 }
 
+/// In-app notice for a customer (userId) or a staff member (adminId): exactly one is set (CHECK constraint).
 model Notification {
   id            String    @id @default(uuid(7))
-  userId        String
+  userId        String?
+  adminId       String?
   applicationId String?
   type          String
   title         String
   body          String
   readAt        DateTime?
+  /// Set for notices produced by a domain event, so a re-run cannot notify twice.
+  dedupeKey     String?   @unique
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
-  user        User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user        User?                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  admin       AdminUser?               @relation(fields: [adminId], references: [id], onDelete: Cascade)
   application RegistrationApplication? @relation(fields: [applicationId], references: [id], onDelete: Cascade)
 
   @@index([userId, readAt, createdAt])
+  @@index([adminId, readAt, createdAt])
   @@map("notifications")
 }
 

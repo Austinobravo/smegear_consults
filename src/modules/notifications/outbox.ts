@@ -145,14 +145,21 @@ export async function purgeOutbox(now = new Date()): Promise<number> {
 }
 
 /**
- * Starts delivery as soon as the current request has been answered, so emails
- * do not wait for the next scheduled run. Outside a request (scripts, tests)
- * it does nothing; the scheduled job delivers instead.
+ * Starts background work as soon as the current request has been answered: due
+ * domain events first (they may queue emails), then email delivery, so nothing
+ * waits for the next scheduled run. Outside a request (scripts, tests) it does
+ * nothing; the scheduled job does the same work instead.
  */
 export async function scheduleOutboxDelivery(): Promise<void> {
   try {
     const { after } = await import("next/server");
     after(async () => {
+      try {
+        const { processDueEvents } = await import("@/modules/events/handlers");
+        await processDueEvents({ limit: 10 });
+      } catch (error) {
+        log.warn("events.immediate_processing_failed", { errorClass: (error as Error)?.name ?? "Error" });
+      }
       try {
         await processOutbox({ limit: 10 });
       } catch (error) {

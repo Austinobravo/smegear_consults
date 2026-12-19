@@ -336,4 +336,55 @@ describe("database constraints", () => {
       /registration_status_history_single_actor_check/,
     );
   });
+
+  it("keeps assignment history append-only, while still letting a staff record or an application be deleted", async () => {
+    const userId = await insertUser();
+    const { applicationId } = await insertApplication(userId);
+    const roleId = id();
+    const adminId = id();
+    await db.query(`INSERT INTO admin_roles (id, key, name, description, "updatedAt") VALUES ($1, $2, 'Test', 'd', now())`, [roleId, `ROLE_${roleId.slice(-6)}`]);
+    await db.query(
+      `INSERT INTO admin_users (id, email, "passwordHash", "fullName", "roleId", "updatedAt") VALUES ($1, $2, 'x', 'Staff', $3, now())`,
+      [adminId, `assign-${adminId.slice(-6)}@example.com`, roleId],
+    );
+    const rowId = id();
+    await db.query(`INSERT INTO application_assignments (id, "applicationId", "adminId", "assignedById", reason) VALUES ($1, $2, $3, $3, 'assigned')`, [
+      rowId,
+      applicationId,
+      adminId,
+    ]);
+    await expectRejected(`UPDATE application_assignments SET reason = 'unassigned' WHERE id = $1`, [rowId], /append-only/);
+    await expectRejected(`UPDATE application_assignments SET "adminId" = $2 WHERE id = $1`, [rowId, userId], /append-only/);
+
+    // Deleting the staff record clears their id (ON DELETE SET NULL), which the guard allows.
+    await db.query(`DELETE FROM admin_users WHERE id = $1`, [adminId]);
+    const after = await db.query<{ adminId: string | null; assignedById: string | null; reason: string }>(
+      `SELECT "adminId", "assignedById", reason FROM application_assignments WHERE id = $1`,
+      [rowId],
+    );
+    expect(after.rows[0]).toEqual({ adminId: null, assignedById: null, reason: "assigned" });
+
+    // History goes with its application.
+    await db.query(`DELETE FROM registration_applications WHERE id = $1`, [applicationId]);
+    expect((await db.query(`SELECT 1 FROM application_assignments WHERE id = $1`, [rowId])).rows).toHaveLength(0);
+  });
+
+  it("requires exactly one recipient per notice and per conversation read marker", async () => {
+    const userId = await insertUser();
+    await expectRejected(`INSERT INTO notifications (id, type, title, body, "updatedAt") VALUES ($1, 't', 't', 'b', now())`, [id()], /notifications_recipient_check/);
+    const { applicationId } = await insertApplication(userId);
+    const conversationId = id();
+    await db.query(`INSERT INTO conversations (id, "applicationId", "updatedAt") VALUES ($1, $2, now())`, [conversationId, applicationId]);
+    await expectRejected(
+      `INSERT INTO conversation_read_states (id, "conversationId", "lastReadAt", "updatedAt") VALUES ($1, $2, now(), now())`,
+      [id(), conversationId],
+      /conversation_read_states_participant_check/,
+    );
+    await expectRejected(
+      `INSERT INTO conversation_messages (id, "conversationId", channel, "authorType", "authorUserId", visibility, body, "updatedAt")
+       VALUES ($1, $2, 'PORTAL', 'CUSTOMER', $3, 'INTERNAL', 'x', now())`,
+      [id(), conversationId, userId],
+      /conversation_messages_author_check/,
+    );
+  });
 });

@@ -8,7 +8,7 @@ test.skip(Boolean(process.env.E2E_BASE_URL), "needs the e2e server's mail catche
 test.beforeEach(async ({ context }) => watchCsp(context));
 
 test.describe("staff portal", () => {
-  test("apply for someone without an account, amend the answers, add a note and find it in the audit log", async ({ browser }, testInfo) => {
+  test("apply for someone without an account, amend the answers, add a note, take it on, and find it in the audit log", async ({ browser }, testInfo) => {
     test.setTimeout(180_000);
     const baseURL = testInfo.project.use.baseURL!;
     const { context, page } = await staffSession(browser, testInfo.project.name, baseURL, "portal");
@@ -71,6 +71,26 @@ test.describe("staff portal", () => {
     await page.getByLabel("New internal note").fill("Applicant called in; prefers email updates.");
     await page.getByRole("button", { name: "Add note" }).click();
     await expect(page.getByRole("listitem").filter({ hasText: "Applicant called in; prefers email updates." }).first()).toBeVisible(SLOW);
+
+    // New submissions start in the unassigned queue; the staff member takes it on.
+    const responsibility = page.locator("section, div").filter({ has: page.getByRole("heading", { name: "Responsibility" }) }).last();
+    await expect(responsibility.getByText("Unassigned", { exact: true })).toBeVisible();
+    await expect(responsibility.getByRole("definition").filter({ hasText: /^Our team/ })).toBeVisible();
+    await page.getByRole("button", { name: "Assign to me" }).click();
+    await expect(page.getByText("Assigned to you").first()).toBeVisible(SLOW);
+    await expect(page.getByRole("combobox", { name: "Assign to" })).toHaveValue(/[0-9a-f-]{36}/, SLOW);
+    await expect(page.getByRole("button", { name: "Assign to me" })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Assignment history" })).toBeVisible();
+    await expect(page.getByRole("listitem").filter({ hasText: /^Assigned to Test Admin/ })).toBeVisible();
+    await expectAccessible(page);
+
+    // "Assigned to: Me" finds it; the bell leads to the staff member's notices.
+    await page.goto("/admin/applications?assignee=me&pageSize=100");
+    await expect(page.getByRole("link", { name: new RegExp(`^[A-Z]+-`) }).first()).toBeVisible();
+    await expect(page.getByRole("row").filter({ has: page.locator(`a[href="/admin/applications/${applicationId}"]`) }).getByRole("cell", { name: "You" })).toBeVisible();
+    await page.getByRole("link", { name: /^Notifications/ }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Notifications" })).toBeVisible(SLOW);
+    await expectAccessible(page);
 
     // The amendment is in the audit log, and the export lists the application.
     await page.goto("/admin/audit?action=registration.amended");

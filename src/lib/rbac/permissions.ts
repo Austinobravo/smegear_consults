@@ -9,6 +9,7 @@ export const PERMISSIONS = {
   "registrations.reveal_sensitive": "See full NIN, BVN, ID and bank numbers, TIN and dates of birth (for filing with agencies)",
   "registrations.delete": "Delete (soft-delete) applications",
   "registrations.transition": "Change application status",
+  "registrations.assign": "Assign applications to staff and move them to the unassigned queue",
   "registrations.issue_documents": "Attach issued certificates and record registration numbers",
   "registrations.create_on_behalf": "Create applications on behalf of a customer",
   "registrations.export": "Export application data",

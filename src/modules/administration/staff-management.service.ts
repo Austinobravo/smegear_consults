@@ -9,6 +9,7 @@ import { deliverNow } from "@/lib/mailer";
 import { staffInviteEmail } from "@/lib/mailer/templates";
 import { ALL_PERMISSIONS, effectivePermissions, type Permission, type RoleKey } from "@/lib/rbac/permissions";
 import type { RequestMeta } from "@/lib/security/request-meta";
+import { releaseAssignments } from "@/modules/assignments/assignment.service";
 import { recordAudit } from "@/modules/audit/audit.service";
 
 import { loadAdminPermissions } from "./staff.service";
@@ -347,13 +348,23 @@ export async function updateStaff(
         permissionOverrides: { select: { effect: true, permission: { select: { key: true } } } },
       },
     });
-    const stillManager =
-      self.isActive &&
-      effectivePermissions(
-        self.role.permissions.map((p) => p.permission.key),
-        self.permissionOverrides.map((o) => ({ permission: o.permission.key, effect: o.effect })),
-      ).has("staff.manage");
+    const nowGranted = effectivePermissions(
+      self.role.permissions.map((p) => p.permission.key),
+      self.permissionOverrides.map((o) => ({ permission: o.permission.key, effect: o.effect })),
+    );
+    const stillManager = self.isActive && nowGranted.has("staff.manage");
     if (!stillManager && (await otherManagers(tx, id)) === 0) throw new LastManager();
+
+    // Nobody keeps applications they can no longer open: they go back to the unassigned queue.
+    if (!self.isActive || !nowGranted.has("registrations.read")) {
+      const released = await releaseAssignments(tx, {
+        adminId: id,
+        reason: self.isActive ? "access_removed" : "staff_deactivated",
+        byAdminId: actor.adminId,
+        correlationId: actor.requestId,
+      });
+      if (released > 0) changes.releasedApplications = released;
+    }
 
     await recordAudit(
       {

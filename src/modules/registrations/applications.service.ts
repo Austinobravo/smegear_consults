@@ -5,7 +5,7 @@ import { fieldContext, getCipher, keyed } from "@/lib/crypto";
 import { getDb } from "@/lib/db/client";
 import type { RequestMeta } from "@/lib/security/request-meta";
 import { recordAudit } from "@/modules/audit/audit.service";
-import { queueApplicationEmails } from "@/modules/notifications/application-emails";
+import { recordApplicationEvent } from "@/modules/events/application-events";
 import { scheduleOutboxDelivery } from "@/modules/notifications/outbox";
 import { type ServiceSlug, SERVICE_SLUGS } from "@/registration-engine/catalogue";
 import { type FormProgress, progress, pruneHidden, walkFields, topLevelFields } from "@/registration-engine/conditions";
@@ -498,10 +498,17 @@ export async function submitApplication(
         },
         select: { id: true },
       });
-      await queueApplicationEmails(tx, application.id, history.id, {
-        kind: "submitted",
-        resubmitted: resubmission,
-        channel: actor.type === "API_CLIENT" ? "partner" : actor.type === "ADMIN" ? "staff" : "customer",
+      await recordApplicationEvent(tx, {
+        applicationId: application.id,
+        reference: application.reference,
+        historyId: history.id,
+        from: application.status,
+        actor: { type: actor.type, id: actor.id },
+        event: {
+          kind: "submitted",
+          resubmitted: resubmission,
+          channel: actor.type === "API_CLIENT" ? "partner" : actor.type === "ADMIN" ? "staff" : "customer",
+        },
       });
       await recordAudit(
         {
@@ -558,7 +565,14 @@ export async function cancelApplication(
       });
       // A draft was never acknowledged, so withdrawing it sends nothing.
       if (application.status !== "DRAFT") {
-        await queueApplicationEmails(tx, application.id, history.id, { kind: "status", status: "CANCELLED" });
+        await recordApplicationEvent(tx, {
+          applicationId: application.id,
+          reference: application.reference,
+          historyId: history.id,
+          from: application.status,
+          actor: { type: actor.type, id: actor.id },
+          event: { kind: "status", status: "CANCELLED" },
+        });
       }
       await recordAudit(
         {
@@ -698,7 +712,15 @@ export async function transitionApplication(
         select: { id: true },
       });
       // Only the applicant-facing reason is emailed; the internal note never leaves the staff portal.
-      await queueApplicationEmails(tx, application.id, history.id, { kind: "status", status: input.to, reason: input.reason, registrationNumber });
+      await recordApplicationEvent(tx, {
+        applicationId: application.id,
+        reference: application.reference,
+        historyId: history.id,
+        from: application.status,
+        actor: { type: "ADMIN", id: staff.adminId },
+        correlationId: input.requestId,
+        event: { kind: "status", status: input.to, reason: input.reason, registrationNumber },
+      });
       await recordAudit(
         {
           actorType: "ADMIN",

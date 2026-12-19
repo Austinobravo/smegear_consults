@@ -3,7 +3,7 @@ import { defineRoute } from "@/lib/api/route";
 import { success } from "@/lib/http/responses";
 import { registrationError } from "@/modules/registrations/api-errors";
 import { createDraft, discardDraft, saveDraft, submitApplication } from "@/modules/registrations/applications.service";
-import { staffCreateBody, staffListQuery } from "@/modules/registrations/contracts";
+import { assigneeFilter, staffCreateBody, staffListQuery } from "@/modules/registrations/contracts";
 import { getApplication, listStaffApplications } from "@/modules/registrations/queries";
 import { validateSubmission } from "@/modules/registrations/validation";
 
@@ -13,9 +13,9 @@ const dateFilters = (query: { createdFrom?: string; createdTo?: string }) => ({
 });
 
 /** Every application, with filters and search by reference, applicant name or email, or business name (registrations.read). */
-export const GET = defineRoute({ auth: ["admin"], permission: "registrations.read" }, async ({ request, requestId }) => {
+export const GET = defineRoute({ auth: ["admin"], permission: "registrations.read" }, async ({ request, requestId, actor }) => {
   const query = readQuery(request, staffListQuery);
-  const result = await listStaffApplications({ ...query, ...dateFilters(query) });
+  const result = await listStaffApplications({ ...query, ...dateFilters(query), assignedAdminId: assigneeFilter(query.assignee, actor.adminId) });
   return success(requestId, result.items, { meta: result.meta });
 });
 

@@ -258,7 +258,7 @@ describe("staff review tools", () => {
     expect(response.headers.get("content-disposition")).toMatch(/^attachment; filename="smegear-applications-\d{4}-\d{2}-\d{2}\.csv"$/);
     const csv = (await response.text()).replace(/^﻿/, "");
     const [header, row, end] = csv.split("\r\n");
-    expect(header).toBe("Reference,Service,Status,Channel,Applicant,Applicant email,Business or mark,External reference,Created,Submitted,Decided");
+    expect(header).toBe("Reference,Service,Status,Channel,Applicant,Applicant email,Business or mark,External reference,Created,Submitted,Decided,Assigned to,Waiting on");
     expect(row).toContain(reference);
     expect(row).toContain("'=HYPERLINK(EVIL)");
     expect(end).toBe("");

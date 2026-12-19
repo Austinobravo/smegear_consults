@@ -29,6 +29,7 @@ export const ENCRYPTED_COLUMNS = [
   { table: "persons", column: "nin", sqlColumn: "nin" },
   { table: "persons", column: "bvn", sqlColumn: "bvn" },
   { table: "persons", column: "id_number", sqlColumn: "idNumber" },
+  { table: "conversation_messages", column: "body", sqlColumn: "body" },
 ] as const;
 
 export type ColumnReport = {

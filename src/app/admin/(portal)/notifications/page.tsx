@@ -52,8 +52,11 @@ async function Notices({ searchParams }: { searchParams: Promise<SearchParams> }
               </div>
               <div className="flex items-center gap-2">
                 {notice.applicationId ? (
-                  <Link href={`/admin/applications/${notice.applicationId}`} className="text-sm font-medium text-brand-700 hover:underline">
-                    Open application
+                  <Link
+                    href={notice.type === "staff.customer_message" ? `/admin/applications/${notice.applicationId}/messages` : `/admin/applications/${notice.applicationId}`}
+                    className="text-sm font-medium text-brand-700 hover:underline"
+                  >
+                    {notice.type === "staff.customer_message" ? "Open conversation" : "Open application"}
                   </Link>
                 ) : null}
                 {!notice.readAt ? <MarkNoticesRead id={notice.id} label="Mark read" /> : null}

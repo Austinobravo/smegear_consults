@@ -1,4 +1,4 @@
-import { ArrowRight, Bell, CircleCheck, ClipboardList, FileLock2, FilePen, FolderOpen, Hourglass, LogOut, MailWarning, Plus, ShieldCheck, TriangleAlert } from "lucide-react";
+import { ArrowRight, Bell, CircleCheck, ClipboardList, FileLock2, FilePen, FolderOpen, Hourglass, LogOut, MailWarning, MessagesSquare, Plus, ShieldCheck, TriangleAlert } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
@@ -17,6 +17,7 @@ import { imagery } from "@/config/imagery";
 import { requireCustomer } from "@/lib/auth/session";
 import { cn } from "@/lib/utils";
 import { getCustomerProfile } from "@/modules/authentication/customer-auth.service";
+import { customerUnreadTotal } from "@/modules/conversations/messaging.service";
 import { customerDashboard, type DashboardApplication } from "@/modules/registrations/portal";
 import { serviceCatalogue } from "@/registration-engine/catalogue";
 
@@ -65,10 +66,11 @@ function ApplicationRow({ app }: { app: DashboardApplication }) {
 
 async function AccountContent({ searchParams }: { searchParams: PageProps<"/account">["searchParams"] }) {
   const customer = await requireCustomer("/account");
-  const [profile, params, dashboard] = await Promise.all([
+  const [profile, params, dashboard, unreadMessages] = await Promise.all([
     getCustomerProfile(customer.userId),
     searchParams,
     customerDashboard(customer.userId),
+    customerUnreadTotal(customer.userId),
   ]);
   if (!profile) return <Alert variant="error">We could not load your account. Please sign in again.</Alert>;
   const { applications, counts, notifications, unread } = dashboard;
@@ -179,6 +181,27 @@ async function AccountContent({ searchParams }: { searchParams: PageProps<"/acco
           <Card>
             <CardContent className="flex flex-col gap-3">
               <h2 className="flex items-center gap-2 text-lg font-bold">
+                <MessagesSquare aria-hidden="true" className="size-5 text-brand-600" />
+                Messages
+                {unreadMessages > 0 ? (
+                  <span className="rounded-full bg-accent-500 px-2 py-0.5 text-xs font-bold text-brand-900">
+                    {unreadMessages} new<span className="sr-only"> messages</span>
+                  </span>
+                ) : null}
+              </h2>
+              <p className="text-sm text-slate-600">Questions about an application? Message our team from the application, and read our replies here.</p>
+              <Button asChild variant="outline" className="w-fit">
+                <Link href="/account/messages">
+                  Open messages
+                  <ArrowRight aria-hidden="true" />
+                </Link>
+              </Button>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardContent className="flex flex-col gap-3">
+              <h2 className="flex items-center gap-2 text-lg font-bold">
                 <Bell aria-hidden="true" className="size-5 text-brand-600" />
                 Updates
                 {unread > 0 ? (
@@ -194,7 +217,11 @@ async function AccountContent({ searchParams }: { searchParams: PageProps<"/acco
                   {notifications.map((notice) => (
                     <li key={notice.id} className="py-3 first:pt-0 last:pb-0">
                       <Link
-                        href={notice.applicationId ? `/account/applications/${notice.applicationId}` : "/account"}
+                        href={
+                          notice.applicationId
+                            ? `/account/applications/${notice.applicationId}${notice.type === "message.received" ? "/messages" : ""}`
+                            : "/account"
+                        }
                         className="group flex flex-col gap-0.5"
                       >
                         <span className="flex items-center gap-2 text-sm font-semibold text-slate-900 group-hover:text-brand-700">

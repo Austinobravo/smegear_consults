@@ -1,6 +1,6 @@
 # Communications, WhatsApp and follow-up: Phase 0 audit
 
-Status: Phase 0 (this audit) and Phase 1 are done; Phase 2 is next. This report compares the communications
+Status: Phase 0 (this audit), Phase 1 and Phase 2 are done; Phase 3 is next. This report compares the communications
 brief with the code as it stood on 19 December 2026 and proposes how to build it without duplicating what already
 exists. Decisions taken: section 4 recommendations accepted; WhatsApp messages only to people who applied on
 smegear.com (partners message their own customers); configurable rules through admin screens, no workflow builder.
@@ -11,8 +11,8 @@ smegear.com (partners message their own customers); configurable rules through a
 |---|---|---|
 | 0. Audit | Done | This document. |
 | 1. Core | Done (2026-12-19) | Application assignment with history and the unassigned queue; `waitingOn`; conversation and message tables with the data layer (encrypted bodies, internal notes, cursor paging, read state); the domain event outbox and its worker; staff in-app notices with a header bell. Migration `20261219000000_assignment_conversations_events`, permission `registrations.assign`. Details: `docs/architecture.md` §6.7. |
-| 2. Inbox and portal chat | Next | |
-| 3. Notification rules | Planned | |
+| 2. Inbox and portal chat | Done (2026-12-20) | The staff inbox (`/admin/communications`, tabs: open, needs reply, mine, unassigned, unread, waiting on applicant, resolved; search) and conversation page (reply, internal notes, one file per message, resolve/reopen, priority, assignment); the customer's messages (`/account/messages`, a thread per application, opened from the application page). Polling every 10 seconds while the page is visible. New permissions `conversations.reply` and `conversations.read_all`. Applicants with an account only: partner and guest applications take internal notes. Migration `20261220000000_conversation_inbox`. Details: `docs/architecture.md` §6.8. |
+| 3. Notification rules | Next | |
 | 4. WhatsApp | Planned | WhatsApp tables come with this phase. |
 | 5. Follow-ups and SLAs | Planned | Follow-up, SLA, escalation and calendar tables come with this phase. |
 | 6. Management dashboard | Planned | |

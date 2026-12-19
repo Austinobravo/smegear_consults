@@ -225,8 +225,10 @@ from the status on every change (`src/modules/events/waiting-on.ts`); the time r
 else's move. Index `(waitingOn, waitingOnSince)`. Follow-up and SLA clocks (Phase 5) read these.
 
 **Conversation**: one per application (`applicationId` unique), `status` (`OPEN | RESOLVED`), `priority`,
-`assignedAdminId?` (kept equal to the application's), `lastMessageAt`, `lastCustomerMessageAt`, `lastStaffMessageAt`
-(customer-visible staff replies only), `resolvedAt`.
+`awaiting` (`NONE | STAFF | CUSTOMER`: `STAFF` after a customer message, `CUSTOMER` after a customer-visible staff
+reply, `NONE` when resolved; notes do not change it), `assignedAdminId?` (kept equal to the application's),
+`lastMessageAt`, `lastCustomerMessageAt`, `lastStaffMessageAt` (customer-visible staff replies only), `resolvedAt`.
+Index `(awaiting, lastCustomerMessageAt)` for the "needs reply" queue.
 **ConversationMessage**: `conversationId`, `channel` (`PORTAL | WHATSAPP | EMAIL | SYSTEM`), `authorType`
 (`CUSTOMER | STAFF | SYSTEM`) with `authorUserId?` / `authorAdminId?`, `visibility` (`CUSTOMER | INTERNAL`), `body`
 (**encrypted**, AES-256-GCM with the row id bound in, covered by key rotation), `deliveryStatus?`, `providerMessageId?`
@@ -234,6 +236,10 @@ else's move. Index `(waitingOn, waitingOnSince)`. Follow-up and SLA clocks (Phas
 constraints: a customer never writes as staff or writes an internal note; an internal note is never delivered on any
 channel. Index `(conversationId, createdAt, id)` for cursor pagination.
 **ConversationReadState**: `conversationId`, `userId?` or `adminId?` (exactly one), `lastReadAt` (never moves back).
+**MessageAttachment**: `messageId`, `uploadId` (unique). The file is an `Upload` of `documentType`
+`message_attachment`, stored under `applications/{reference}/messages/`, private (signed links only). It is staged,
+stored, then attached in the transaction that stores the message; a failed or duplicate send leaves it to the upload
+cleanup job.
 
 **DomainEvent** (event outbox): `type` (e.g. `application.status_changed`), `eventKey` (unique per occurrence),
 `applicationId?`, `actorType`, `actorId?`, `payload Json` (ids, statuses and labels only), `correlationId?` (the request

@@ -16,6 +16,8 @@ export const PERMISSIONS = {
   "documents.read": "View and download uploaded documents",
   "documents.review": "Accept or reject uploaded documents",
   "notes.write": "Write internal notes on applications",
+  "conversations.reply": "Message applicants about the applications they can open",
+  "conversations.read_all": "See every conversation, not only those assigned to them",
   "staff.manage": "Invite staff, change roles and revoke sessions",
   "api_keys.manage": "Create and revoke API clients and keys",
   "services.manage": "Enable, disable and reorder services",
@@ -60,6 +62,7 @@ export const SYSTEM_ROLES: readonly RoleDefinition[] = [
       "documents.read",
       "documents.review",
       "notes.write",
+      "conversations.reply",
     ],
   },
   {
@@ -72,13 +75,14 @@ export const SYSTEM_ROLES: readonly RoleDefinition[] = [
       "documents.read",
       "documents.review",
       "notes.write",
+      "conversations.reply",
     ],
   },
   {
     key: "SUPPORT",
     name: "Support",
     description: "Answers customer questions. Cannot open identity documents.",
-    permissions: ["registrations.read", "notes.write"],
+    permissions: ["registrations.read", "notes.write", "conversations.reply", "conversations.read_all"],
   },
 ];
 

@@ -1,6 +1,7 @@
 import "server-only";
 
 import { getDb } from "@/lib/db/client";
+import { enqueueEmails } from "@/modules/notifications/outbox";
 import { STATUS_META } from "@/registration-engine/status";
 
 import { type EventSummary, type HandlerRegistry, processEvents, type StoredEvent } from "./events.service";
@@ -47,6 +48,80 @@ async function tellAssignee(event: StoredEvent, notice: (where: string) => { typ
   ]);
 }
 
+/** True when the person already has an unread notice of this kind for the application: one is enough. */
+async function hasUnreadNotice(recipient: { userId: string } | { adminId: string }, applicationId: string, type: string): Promise<boolean> {
+  const count = await getDb().notification.count({ where: { ...recipient, applicationId, type, readAt: null } });
+  return count > 0;
+}
+
+/**
+ * A new message. Customer messages: the assignee hears about it in the staff portal
+ * (unassigned conversations wait in the inbox's queue). Staff replies: the applicant gets
+ * a dashboard notice and, for the first message they have not read, an email without the
+ * text. Internal notes tell nobody.
+ */
+async function messageCreated(event: StoredEvent<"conversation.message_created">): Promise<void> {
+  const { messageId, author, internal } = event.payload;
+  if (internal || !event.applicationId) return;
+  const db = getDb();
+  const message = await db.conversationMessage.findUnique({ where: { id: messageId }, select: { createdAt: true, conversationId: true } });
+  if (!message) return;
+  const app = await db.registrationApplication.findUnique({
+    where: { id: event.applicationId },
+    select: {
+      id: true,
+      reference: true,
+      assignedAdminId: true,
+      service: { select: { name: true } },
+      applicant: { select: { id: true, email: true, fullName: true, deletedAt: true } },
+    },
+  });
+  if (!app) return;
+  const where = `${app.service.name}, ${app.reference}`;
+
+  if (author === "CUSTOMER") {
+    const adminId = app.assignedAdminId;
+    if (!adminId || (await hasUnreadNotice({ adminId }, app.id, "staff.customer_message"))) return;
+    await notifyStaff([{ adminId, applicationId: app.id, dedupeKey: `${event.id}:assignee`, type: "staff.customer_message", title: "New message from the applicant", body: where }]);
+    return;
+  }
+
+  const customer = app.applicant;
+  if (!customer || customer.deletedAt) return;
+  const read = await db.conversationReadState.findUnique({
+    where: { conversationId_userId: { conversationId: message.conversationId, userId: customer.id } },
+    select: { lastReadAt: true },
+  });
+  // Already read (they had the conversation open): nothing to announce.
+  if (read && read.lastReadAt >= message.createdAt) return;
+
+  if (!(await hasUnreadNotice({ userId: customer.id }, app.id, "message.received"))) {
+    await db.notification.createMany({
+      data: [{ userId: customer.id, applicationId: app.id, dedupeKey: `${event.id}:customer`, type: "message.received", title: "New message from our team", body: where }],
+      skipDuplicates: true,
+    });
+  }
+  // One email per unread stretch: none if an earlier staff message is still unread.
+  const earlierUnread = await db.conversationMessage.count({
+    where: {
+      conversationId: message.conversationId,
+      id: { not: messageId },
+      visibility: "CUSTOMER",
+      authorType: { in: ["STAFF", "SYSTEM"] },
+      createdAt: { lte: message.createdAt, ...(read ? { gt: read.lastReadAt } : {}) },
+    },
+  });
+  if (earlierUnread > 0) return;
+  await enqueueEmails(db, [
+    {
+      template: "conversation.staff_replied",
+      to: customer.email,
+      dedupeKey: `${event.id}:email`,
+      payload: { name: customer.fullName || "there", reference: app.reference, serviceName: app.service.name, applicationId: app.id },
+    },
+  ]);
+}
+
 export const EVENT_HANDLERS: HandlerRegistry = {
   "application.assigned": [
     async (event) => {
@@ -75,6 +150,7 @@ export const EVENT_HANDLERS: HandlerRegistry = {
       await notifyStaff(notices);
     },
   ],
+  "conversation.message_created": [messageCreated],
   "application.resubmitted": [
     (event) => tellAssignee(event, (where) => ({ type: "staff.resubmitted", title: "Corrections received", body: `${where}: the applicant sent their corrections.` })),
   ],

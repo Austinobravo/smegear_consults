@@ -188,7 +188,7 @@ describe("sessions and permissions", () => {
   it("resolves permissions from the role, fresh on every request", async () => {
     const { id, sessionId } = await signedIn("SUPPORT");
     const before = await validateAdminSession(sessionId);
-    expect([...before!.permissions].sort()).toEqual(["notes.write", "registrations.read"]);
+    expect([...before!.permissions].sort()).toEqual(["conversations.read_all", "conversations.reply", "notes.write", "registrations.read"]);
 
     const permission = await t.prisma.adminPermission.findUniqueOrThrow({ where: { key: "documents.read" } });
     await t.prisma.adminPermissionOverride.create({ data: { adminUserId: id, permissionId: permission.id, effect: "GRANT" } });
@@ -196,8 +196,8 @@ describe("sessions and permissions", () => {
     await t.prisma.adminPermissionOverride.create({ data: { adminUserId: id, permissionId: notes.id, effect: "DENY" } });
 
     const after = await validateAdminSession(sessionId);
-    expect([...after!.permissions].sort()).toEqual(["documents.read", "registrations.read"]);
-    expect([...(await loadAdminPermissions(id))].sort()).toEqual(["documents.read", "registrations.read"]);
+    expect([...after!.permissions].sort()).toEqual(["conversations.read_all", "conversations.reply", "documents.read", "registrations.read"]);
+    expect([...(await loadAdminPermissions(id))].sort()).toEqual(["conversations.read_all", "conversations.reply", "documents.read", "registrations.read"]);
   });
 
   it("ends sessions on revocation, deactivation, lockout, expiry and idleness", async () => {

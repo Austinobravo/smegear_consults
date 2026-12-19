@@ -34,6 +34,8 @@ export const TEMPLATE_PAYLOADS = {
   "application.approved": z.strictObject({ ...applicationBase, reason: staffText }),
   "application.rejected": z.strictObject({ ...applicationBase, reason: staffText }),
   "application.created_by_staff": z.strictObject({ ...applicationBase }),
+  /** No message text: only that there is a message, and where to read it after signing in. */
+  "conversation.staff_replied": z.strictObject({ name, reference, serviceName, applicationId: z.uuid() }),
   "staff.new_submission": z.strictObject({ reference, serviceName, channel: z.enum(["customer", "partner", "staff"]), resubmitted: z.boolean().default(false) }),
   "privacy.deletion_requested": z.strictObject({ name, reference }),
   "privacy.deletion_completed": z.strictObject({ name, reference }),
@@ -170,6 +172,17 @@ const RENDERERS: { [T in TemplateName]: (payload: z.output<(typeof TEMPLATE_PAYL
       para("We will keep you updated by email as it progresses. If you did not ask us to do this, please contact us straight away."),
       nextStep(p.audience, urls, "View your application"),
     ]),
+
+  "conversation.staff_replied": (p, urls) => {
+    const url = `${urls.base}/account/applications/${p.applicationId}/messages`;
+    return compose(`New message about ${p.reference}`, [
+      { html: `<p>${escapeHtml(greeting(p.name))}</p>`, text: greeting(p.name) },
+      para(`Our team has sent you a message about your ${p.serviceName} application (${p.reference}).`),
+      para("To keep your details private, we do not put messages in emails. Sign in to read it and reply."),
+      { html: button(url, "Read the message"), text: `\n\nRead the message: ${url}` },
+      para("We will not email you again about further messages until you have read this one."),
+    ]);
+  },
 
   "staff.new_submission": (p, urls) => {
     const channel = { customer: "a customer", partner: "an API partner", staff: "a staff member" }[p.channel];

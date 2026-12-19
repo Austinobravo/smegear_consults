@@ -1,11 +1,12 @@
 import type { Permission } from "@/lib/rbac/permissions";
 
-export type AdminNavItem = { href: string; label: string; icon: "dashboard" | "applications" | "new" | "customers" | "staff" | "keys" | "audit" | "privacy"; permission?: Permission };
+export type AdminNavItem = { href: string; label: string; icon: "dashboard" | "applications" | "messages" | "new" | "customers" | "staff" | "keys" | "audit" | "privacy"; permission?: Permission };
 
 /** The staff portal's sections; each shows only to staff with its permission (pages check again). */
 export const ADMIN_NAV: readonly AdminNavItem[] = [
   { href: "/admin", label: "Dashboard", icon: "dashboard" },
   { href: "/admin/applications", label: "Applications", icon: "applications", permission: "registrations.read" },
+  { href: "/admin/communications", label: "Communications", icon: "messages", permission: "registrations.read" },
   { href: "/admin/applications/new", label: "New application", icon: "new", permission: "registrations.create_on_behalf" },
   { href: "/admin/customers", label: "Customers", icon: "customers", permission: "registrations.read" },
   { href: "/admin/staff", label: "Staff", icon: "staff", permission: "staff.manage" },

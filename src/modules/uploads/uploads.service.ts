@@ -234,7 +234,7 @@ export type LinkFailure =
   | { ok: false; reason: "not_found" | "forbidden" | "storage_unavailable" }
   | { ok: false; reason: "rate_limited"; retryAfterSeconds: number };
 
-async function sign(
+export async function signStoredFile(
   viewerKey: string,
   upload: { cloudinaryPublicId: string; resourceType: "IMAGE" | "RAW"; format: string },
 ): Promise<SignedLink | LinkFailure> {
@@ -252,7 +252,7 @@ export async function uploadLink(actor: RegistrationActor, uploadId: string): Pr
     where: { id: uploadId, status: { in: ["STAGED", "ATTACHED"] }, deletedAt: null, ...ownedUploads(actor) },
   });
   if (!upload) return { ok: false, reason: "not_found" };
-  return sign(actorKey(actor), upload);
+  return signStoredFile(actorKey(actor), upload);
 }
 
 export type DocumentViewer =
@@ -280,7 +280,7 @@ export async function documentLink(
   if (!document) return { ok: false, reason: "not_found" };
 
   const viewerKey = viewer.kind === "owner" ? actorKey(viewer.actor) : `ADMIN:${viewer.adminId}`;
-  const link = await sign(viewerKey, document.upload);
+  const link = await signStoredFile(viewerKey, document.upload);
   if (link.ok) {
     await recordAudit({
       actorType: viewer.kind === "owner" ? viewer.actor.type : "ADMIN",

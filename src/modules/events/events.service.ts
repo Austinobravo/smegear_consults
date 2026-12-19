@@ -25,6 +25,8 @@ export type EventPayloads = {
   "application.resubmitted": { reference: string; channel: SubmissionChannel };
   "application.status_changed": { reference: string; from: ApplicationStatus; to: ApplicationStatus };
   "application.assigned": { reference: string; adminId: string | null; previousAdminId: string | null; reason: AssignmentReason };
+  /** Ids only: the text stays encrypted in the conversation. */
+  "conversation.message_created": { reference: string; messageId: string; author: "CUSTOMER" | "STAFF"; internal: boolean };
 };
 export type EventType = keyof EventPayloads;
 

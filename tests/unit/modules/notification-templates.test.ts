@@ -20,6 +20,7 @@ const SAMPLES: Record<TemplateName, unknown> = {
   "application.approved": { ...base },
   "application.rejected": { ...base, reason: "The proposed name is already registered." },
   "application.created_by_staff": base,
+  "conversation.staff_replied": { name: base.name, reference: base.reference, serviceName: base.serviceName, applicationId: "0193a5b2-7c1d-7e2f-8a3b-4c5d6e7f8091" },
   "staff.new_submission": { reference: base.reference, serviceName: base.serviceName, channel: "partner" },
   "privacy.deletion_requested": { name: base.name, reference: base.reference },
   "privacy.deletion_completed": { name: base.name, reference: base.reference },
@@ -43,6 +44,13 @@ describe("notification templates", () => {
     const guest = renderTemplate("application.submitted", { ...base, audience: "guest" }, urls);
     expect(guest.html).not.toContain("/account");
     expect(guest.text).toContain("Quote your reference");
+  });
+
+  it("tells the applicant about a new message without its text, linking to the conversation", () => {
+    const email = renderTemplate("conversation.staff_replied", SAMPLES["conversation.staff_replied"], urls);
+    expect(email.html).toContain("https://smegear.example/account/applications/0193a5b2-7c1d-7e2f-8a3b-4c5d6e7f8091/messages");
+    expect(email.text).toContain("we do not put messages in emails");
+    expect(() => checkPayload("conversation.staff_replied", { ...(SAMPLES["conversation.staff_replied"] as object), body: "hello" } as never)).toThrow(InvalidPayloadError);
   });
 
   it("escapes staff and applicant wording", () => {

@@ -136,6 +136,13 @@ enum ConversationPriority {
   URGENT
 }
 
+/// Whose turn it is in a conversation: the latest customer-visible message decides.
+enum ConversationAwaiting {
+  NONE
+  STAFF
+  CUSTOMER
+}
+
 enum MessageChannel {
   PORTAL
   WHATSAPP
@@ -671,6 +678,8 @@ model Conversation {
   applicationId         String               @unique
   status                ConversationStatus   @default(OPEN)
   priority              ConversationPriority @default(NORMAL)
+  /// STAFF after a customer message, CUSTOMER after a staff reply, NONE when resolved.
+  awaiting              ConversationAwaiting @default(NONE)
   /// Follows the application's assignee.
   assignedAdminId       String?
   lastMessageAt         DateTime?
@@ -687,6 +696,7 @@ model Conversation {
 
   @@index([assignedAdminId, status, lastMessageAt])
   @@index([status, lastMessageAt])
+  @@index([awaiting, lastCustomerMessageAt])
   @@map("conversations")
 }
 
@@ -710,15 +720,30 @@ model ConversationMessage {
   createdAt         DateTime          @default(now())
   updatedAt         DateTime          @updatedAt
 
-  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-  authorUser   User?        @relation(fields: [authorUserId], references: [id], onDelete: SetNull)
-  authorAdmin  AdminUser?   @relation(fields: [authorAdminId], references: [id], onDelete: SetNull)
+  conversation Conversation        @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  authorUser   User?               @relation(fields: [authorUserId], references: [id], onDelete: SetNull)
+  authorAdmin  AdminUser?          @relation(fields: [authorAdminId], references: [id], onDelete: SetNull)
+  attachments  MessageAttachment[]
 
   @@unique([channel, providerMessageId])
   @@unique([conversationId, clientKey])
   /// Cursor pagination: newest first, ties broken by id.
   @@index([conversationId, createdAt, id])
   @@map("conversation_messages")
+}
+
+/// A file sent with a message. The file is an Upload (private, signed links only), never reused elsewhere.
+model MessageAttachment {
+  id        String   @id @default(uuid(7))
+  messageId String
+  uploadId  String   @unique
+  createdAt DateTime @default(now())
+
+  message ConversationMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  upload  Upload              @relation(fields: [uploadId], references: [id], onDelete: Restrict)
+
+  @@index([messageId])
+  @@map("message_attachments")
 }
 
 /// How far each participant has read. Exactly one of userId and adminId is set (CHECK constraint).
@@ -1056,11 +1081,12 @@ model Upload {
   createdAt          DateTime           @default(now())
   updatedAt          DateTime           @updatedAt
 
-  ownerUser      User?                    @relation(fields: [ownerUserId], references: [id], onDelete: SetNull)
-  ownerAdmin     AdminUser?               @relation(fields: [ownerAdminId], references: [id], onDelete: SetNull)
-  ownerApiClient ApiClient?               @relation(fields: [ownerApiClientId], references: [id], onDelete: SetNull)
-  application    RegistrationApplication? @relation(fields: [applicationId], references: [id], onDelete: SetNull)
-  document       RegistrationDocument?
+  ownerUser         User?                    @relation(fields: [ownerUserId], references: [id], onDelete: SetNull)
+  ownerAdmin        AdminUser?               @relation(fields: [ownerAdminId], references: [id], onDelete: SetNull)
+  ownerApiClient    ApiClient?               @relation(fields: [ownerApiClientId], references: [id], onDelete: SetNull)
+  application       RegistrationApplication? @relation(fields: [applicationId], references: [id], onDelete: SetNull)
+  document          RegistrationDocument?
+  messageAttachment MessageAttachment?
 
   @@index([status, expiresAt])
   @@index([ownerUserId])

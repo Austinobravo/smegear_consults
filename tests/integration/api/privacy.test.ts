@@ -18,6 +18,7 @@ import { GET as exportRoute } from "@/app/api/v1/me/data-export/route";
 import { GET as latestRoute, POST as requestRoute } from "@/app/api/v1/me/deletion-request/route";
 import { POST as createRoute } from "@/app/api/v1/registrations/route";
 import { PRIVACY_POLICY_VERSION } from "@/modules/authentication/policy";
+import { appendMessage, ensureConversation } from "@/modules/conversations/conversations.service";
 import { submitApplication } from "@/modules/registrations/applications.service";
 import { deletionRequestSchema, privacyRequestSchema } from "@/modules/privacy/contracts";
 
@@ -60,7 +61,13 @@ describe("data export (right of access)", () => {
   it("downloads the customer's own account, consents and answers as a file, without staff notes, and audits it", async () => {
     const customer = await createCustomer(t.prisma);
     const app = await submittedFor(customer);
-    await t.prisma.applicationNote.create({ data: { applicationId: app.id, authorId: (await createStaff(t.prisma)).adminId, body: "Internal: looks fine" } });
+    const staff = await createStaff(t.prisma);
+    await t.prisma.applicationNote.create({ data: { applicationId: app.id, authorId: staff.adminId, body: "Internal: looks fine" } });
+    // Their conversation is theirs too, but internal notes in it are not.
+    const conversation = await ensureConversation(t.prisma, app.id);
+    await appendMessage(t.prisma, { conversationId: conversation.id, channel: "PORTAL", author: { type: "CUSTOMER", userId: customer.userId }, body: "When will it be done?" });
+    await appendMessage(t.prisma, { conversationId: conversation.id, channel: "PORTAL", author: { type: "STAFF", adminId: staff.adminId }, visibility: "INTERNAL", body: "Note: chase the registry" });
+    await appendMessage(t.prisma, { conversationId: conversation.id, channel: "PORTAL", author: { type: "STAFF", adminId: staff.adminId }, body: "Within a week." });
     as({ customer });
 
     const response = await call(exportRoute);
@@ -73,6 +80,11 @@ describe("data export (right of access)", () => {
     expect(data.applications).toHaveLength(1);
     expect(data.applications[0]!.answers.trademarkName).toBe(app.values.trademarkName);
     expect(JSON.stringify(data)).not.toContain("Internal: looks fine");
+    expect((data.applications[0] as unknown as { messages: { from: string; text: string }[] }).messages.map((m) => [m.from, m.text])).toEqual([
+      ["you", "When will it be done?"],
+      ["SME GEAR", "Within a week."],
+    ]);
+    expect(JSON.stringify(data)).not.toContain("chase the registry");
 
     const audit = await t.prisma.auditLog.findFirst({ where: { action: "privacy.data_exported", actorId: customer.userId } });
     expect(audit).not.toBeNull();

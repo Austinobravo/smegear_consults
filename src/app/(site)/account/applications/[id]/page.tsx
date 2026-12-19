@@ -1,4 +1,4 @@
-import { ArrowLeft, Award, Download, FileText, History, Pencil, TriangleAlert, Users } from "lucide-react";
+import { ArrowLeft, Award, Download, FileText, History, MessagesSquare, Pencil, TriangleAlert, Users } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -90,6 +90,14 @@ async function ApplicationContent({
             <Link href={`/account/applications/${id}/edit`}>
               <Pencil aria-hidden="true" />
               {application.status === "DRAFT" ? "Continue application" : "Make corrections"}
+            </Link>
+          </Button>
+        ) : null}
+        {application.status !== "DRAFT" ? (
+          <Button asChild variant={editable ? "inverse" : "accent"}>
+            <Link href={`/account/applications/${id}/messages`}>
+              <MessagesSquare aria-hidden="true" />
+              Message our team
             </Link>
           </Button>
         ) : null}

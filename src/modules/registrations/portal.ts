@@ -26,7 +26,7 @@ export async function customerDashboard(userId: string) {
     }),
     db.notification.findMany({
       where: { userId },
-      select: { id: true, applicationId: true, title: true, body: true, readAt: true, createdAt: true },
+      select: { id: true, applicationId: true, type: true, title: true, body: true, readAt: true, createdAt: true },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: 8,
     }),

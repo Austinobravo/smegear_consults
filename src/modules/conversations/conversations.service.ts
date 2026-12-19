@@ -5,6 +5,8 @@ import { fieldContext, getCipher } from "@/lib/crypto";
 import { getDb } from "@/lib/db/client";
 import { uuidv7 } from "@/modules/registrations/ids";
 
+import { decodeCursor, encodeCursor, MESSAGE_MAX_LENGTH, PAGE_MAX } from "./cursor";
+
 /**
  * The conversation data layer: one thread per application, whatever channel each
  * message used. Bodies are encrypted at rest with the row id bound in. Internal notes
@@ -14,8 +16,7 @@ import { uuidv7 } from "@/modules/registrations/ids";
 
 type Client = Prisma.TransactionClient | ReturnType<typeof getDb>;
 
-export const MESSAGE_MAX_LENGTH = 4000;
-export const PAGE_MAX = 50;
+export { decodeCursor, encodeCursor, MESSAGE_MAX_LENGTH, PAGE_MAX };
 
 const bodyContext = (messageId: string) => fieldContext("conversation_messages", "body", messageId);
 
@@ -45,6 +46,8 @@ export type AppendMessageInput = {
   clientKey?: string | null;
   deliveryStatus?: Prisma.ConversationMessageCreateInput["deliveryStatus"];
   providerMessageId?: string | null;
+  /** A message that carries a file may have no text. */
+  hasAttachment?: boolean;
 };
 
 export type AppendedMessage = { id: string; createdAt: Date; duplicate: boolean };
@@ -63,7 +66,7 @@ export function cleanMessageBody(body: string): string {
  */
 export async function appendMessage(db: Client, input: AppendMessageInput): Promise<AppendedMessage> {
   const text = cleanMessageBody(input.body);
-  if (!text) throw new MessageEmpty();
+  if (!text && !input.hasAttachment) throw new MessageEmpty();
   if (text.length > MESSAGE_MAX_LENGTH) throw new MessageTooLong();
   const visibility = input.visibility ?? "CUSTOMER";
 
@@ -111,8 +114,8 @@ export async function appendMessage(db: Client, input: AppendMessageInput): Prom
     where: { id: input.conversationId },
     data: {
       lastMessageAt: now,
-      ...(fromCustomer ? { lastCustomerMessageAt: now, status: "OPEN", resolvedAt: null } : {}),
-      ...(toCustomer ? { lastStaffMessageAt: now } : {}),
+      ...(fromCustomer ? { lastCustomerMessageAt: now, status: "OPEN", resolvedAt: null, awaiting: "STAFF" } : {}),
+      ...(toCustomer ? { lastStaffMessageAt: now, awaiting: "CUSTOMER" } : {}),
     },
   });
   return { id, createdAt: now, duplicate: false };
@@ -120,19 +123,9 @@ export async function appendMessage(db: Client, input: AppendMessageInput): Prom
 
 // ─── Reading ─────────────────────────────────────────────────────────────────
 
-/** Opaque cursor: the last message's time and id, so equal timestamps never skip a message. */
-export function encodeCursor(message: { createdAt: Date; id: string }): string {
-  return Buffer.from(`${message.createdAt.toISOString()}|${message.id}`).toString("base64url");
-}
-
-export function decodeCursor(cursor: string): { createdAt: Date; id: string } | null {
-  const [time, id, extra] = Buffer.from(cursor, "base64url").toString("utf8").split("|");
-  if (extra !== undefined || !time || !id || !/^[0-9a-f-]{36}$/i.test(id)) return null;
-  const createdAt = new Date(time);
-  return Number.isNaN(createdAt.getTime()) ? null : { createdAt, id };
-}
-
 export type Audience = "customer" | "staff";
+
+export type AttachmentView = { id: string; filename: string; bytes: number; mime: string };
 
 export type MessageView = {
   id: string;
@@ -143,63 +136,93 @@ export type MessageView = {
   internal: boolean;
   body: string;
   deliveryStatus: string | null;
+  attachments: AttachmentView[];
   createdAt: Date;
 };
 
+const messageSelect = {
+  id: true,
+  channel: true,
+  authorType: true,
+  visibility: true,
+  body: true,
+  deliveryStatus: true,
+  createdAt: true,
+  authorUser: { select: { fullName: true } },
+  authorAdmin: { select: { fullName: true } },
+  attachments: {
+    where: { upload: { status: "ATTACHED", deletedAt: null } },
+    orderBy: { createdAt: "asc" },
+    select: { id: true, upload: { select: { originalFilename: true, bytes: true, detectedMime: true } } },
+  },
+} satisfies Prisma.ConversationMessageSelect;
+
+function toView(row: Prisma.ConversationMessageGetPayload<{ select: typeof messageSelect }>, audience: Audience): MessageView {
+  const staffName = row.authorAdmin?.fullName ?? null;
+  return {
+    id: row.id,
+    channel: row.channel,
+    authorType: row.authorType,
+    authorName:
+      row.authorType === "STAFF"
+        ? audience === "staff"
+          ? staffName
+          : (staffName?.split(/\s+/)[0] ?? null)
+        : row.authorType === "CUSTOMER"
+          ? (row.authorUser?.fullName ?? null)
+          : null,
+    internal: row.visibility === "INTERNAL",
+    body: getCipher().decrypt(row.body, bodyContext(row.id)),
+    deliveryStatus: row.deliveryStatus,
+    attachments: row.attachments.map((a) => ({ id: a.id, filename: a.upload.originalFilename, bytes: a.upload.bytes, mime: a.upload.detectedMime })),
+    createdAt: row.createdAt,
+  };
+}
+
+/** One message, if the audience may see it (customers never see notes). */
+export async function getMessage(messageId: string, audience: Audience): Promise<MessageView | null> {
+  const row = await getDb().conversationMessage.findFirst({
+    where: { id: messageId, ...(audience === "customer" ? { visibility: "CUSTOMER" as const } : {}) },
+    select: messageSelect,
+  });
+  return row ? toView(row, audience) : null;
+}
+
 /**
- * One page of a conversation, newest first. `before` continues from a previous page's
- * cursor. Customers never receive internal notes.
+ * One page of a conversation, newest first. `before` continues to older messages from a
+ * page's `nextCursor`; `after` returns only messages newer than `latestCursor` (for polling).
+ * Customers never receive internal notes.
  */
 export async function listMessages(
   conversationId: string,
-  { audience, before, limit = 30 }: { audience: Audience; before?: string; limit?: number },
-): Promise<{ messages: MessageView[]; nextCursor: string | null }> {
+  { audience, before, after, limit = 30 }: { audience: Audience; before?: string; after?: string; limit?: number },
+): Promise<{ messages: MessageView[]; nextCursor: string | null; latestCursor: string | null }> {
   const take = Math.min(Math.max(limit, 1), PAGE_MAX);
-  const cursor = before ? decodeCursor(before) : null;
+  const older = before ? decodeCursor(before) : null;
+  const newer = after ? decodeCursor(after) : null;
   const rows = await getDb().conversationMessage.findMany({
     where: {
       conversationId,
       ...(audience === "customer" ? { visibility: "CUSTOMER" as const } : {}),
-      ...(cursor ? { OR: [{ createdAt: { lt: cursor.createdAt } }, { createdAt: cursor.createdAt, id: { lt: cursor.id } }] } : {}),
+      ...(older ? { OR: [{ createdAt: { lt: older.createdAt } }, { createdAt: older.createdAt, id: { lt: older.id } }] } : {}),
+      ...(newer ? { OR: [{ createdAt: { gt: newer.createdAt } }, { createdAt: newer.createdAt, id: { gt: newer.id } }] } : {}),
     },
-    orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    // Polling reads forwards from the cursor so a burst of new messages is never cut in the middle.
+    orderBy: newer ? [{ createdAt: "asc" }, { id: "asc" }] : [{ createdAt: "desc" }, { id: "desc" }],
     take: take + 1,
-    select: {
-      id: true,
-      channel: true,
-      authorType: true,
-      visibility: true,
-      body: true,
-      deliveryStatus: true,
-      createdAt: true,
-      authorUser: { select: { fullName: true } },
-      authorAdmin: { select: { fullName: true } },
-    },
+    select: messageSelect,
   });
   const page = rows.slice(0, take);
-  const cipher = getCipher();
-  const messages = page.map((row) => {
-    const staffName = row.authorAdmin?.fullName ?? null;
-    return {
-      id: row.id,
-      channel: row.channel,
-      authorType: row.authorType,
-      authorName:
-        row.authorType === "STAFF"
-          ? audience === "staff"
-            ? staffName
-            : (staffName?.split(/\s+/)[0] ?? null)
-          : row.authorType === "CUSTOMER"
-            ? (row.authorUser?.fullName ?? null)
-            : null,
-      internal: row.visibility === "INTERNAL",
-      body: cipher.decrypt(row.body, bodyContext(row.id)),
-      deliveryStatus: row.deliveryStatus,
-      createdAt: row.createdAt,
-    };
-  });
-  const last = page.at(-1);
-  return { messages, nextCursor: rows.length > take && last ? encodeCursor(last) : null };
+  if (newer) page.reverse();
+  const messages = page.map((row) => toView(row, audience));
+  const newest = messages[0];
+  const oldest = messages.at(-1);
+  return {
+    messages,
+    // Older pages exist only when reading backwards and more rows were found.
+    nextCursor: !newer && rows.length > take && oldest ? encodeCursor(oldest) : null,
+    latestCursor: newest ? encodeCursor(newest) : (after ?? null),
+  };
 }
 
 export type Participant = { userId: string } | { adminId: string };

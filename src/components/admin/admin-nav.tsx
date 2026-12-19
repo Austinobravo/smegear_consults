@@ -1,6 +1,6 @@
 "use client";
 
-import { FileLock2, FilePlus2, FileStack, KeyRound, LayoutDashboard, ScrollText, UserCog, Users } from "lucide-react";
+import { FileLock2, FilePlus2, FileStack, KeyRound, LayoutDashboard, MessagesSquare, ScrollText, UserCog, Users } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
@@ -11,6 +11,7 @@ import type { AdminNavItem } from "./nav-items";
 const ICONS = {
   dashboard: LayoutDashboard,
   applications: FileStack,
+  messages: MessagesSquare,
   new: FilePlus2,
   customers: Users,
   staff: UserCog,

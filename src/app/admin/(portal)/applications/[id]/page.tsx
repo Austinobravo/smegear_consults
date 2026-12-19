@@ -1,4 +1,4 @@
-import { ArrowLeft, Award, Download, FileText, History, Mail, MessageSquare, Pencil, Phone, TriangleAlert, User, UserCog } from "lucide-react";
+import { ArrowLeft, Award, Download, FileText, History, Mail, MessageSquare, MessagesSquare, Pencil, Phone, TriangleAlert, User, UserCog } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -126,6 +126,14 @@ async function ApplicationContent({ params, searchParams }: { params: Promise<{ 
             </div>
           </div>
           <div className="flex flex-wrap gap-2">
+            {application.status !== "DRAFT" && (can("conversations.read_all") || context.assignee?.id === admin.adminId) ? (
+              <Button asChild variant="outline">
+                <Link href={`/admin/applications/${id}/messages`}>
+                  <MessagesSquare aria-hidden="true" />
+                  Messages
+                </Link>
+              </Button>
+            ) : null}
             {ownDraft && can("registrations.create_on_behalf") ? (
               <Button asChild variant="accent">
                 <Link href={`/admin/applications/${id}/edit`}>

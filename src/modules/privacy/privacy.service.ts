@@ -6,6 +6,7 @@ import { generateToken, hashPassword } from "@/lib/crypto";
 import { getDb } from "@/lib/db/client";
 import type { RequestMeta } from "@/lib/security/request-meta";
 import { recordAudit } from "@/modules/audit/audit.service";
+import { listMessages, type MessageView } from "@/modules/conversations/conversations.service";
 import { enqueueEmails, scheduleOutboxDelivery } from "@/modules/notifications/outbox";
 import { ownedApplications } from "@/modules/registrations/actor";
 import { staffAnswers } from "@/modules/registrations/applications.service";
@@ -34,6 +35,18 @@ export const blocksErasure = (status: ApplicationStatus) => status !== "DRAFT" &
  * Staff notes and internal wording are not personal data of the customer's own
  * making and are excluded, as in the customer's account pages.
  */
+/** Every customer-visible message of a conversation, oldest first. */
+async function allCustomerMessages(conversationId: string) {
+  const all: MessageView[] = [];
+  let before: string | undefined;
+  do {
+    const page = await listMessages(conversationId, { audience: "customer", before, limit: 50 });
+    all.push(...page.messages);
+    before = page.nextCursor ?? undefined;
+  } while (before);
+  return all.reverse();
+}
+
 export async function exportCustomerData(userId: string, meta?: RequestMeta) {
   const db = getDb();
   const user = await db.user.findFirst({
@@ -55,6 +68,7 @@ export async function exportCustomerData(userId: string, meta?: RequestMeta) {
         service: { select: { name: true } },
         statusHistory: { orderBy: { createdAt: "asc" }, select: { fromStatus: true, toStatus: true, reason: true, createdAt: true } },
         documents: { where: { supersededById: null }, select: { documentType: true, upload: { select: { originalFilename: true, bytes: true } } } },
+        conversation: { select: { id: true } },
       },
     }),
     db.notification.findMany({ where: { userId }, orderBy: { createdAt: "asc" }, select: { title: true, body: true, readAt: true, createdAt: true } }),
@@ -64,6 +78,8 @@ export async function exportCustomerData(userId: string, meta?: RequestMeta) {
   const withAnswers = [];
   for (const app of applications) {
     const answers = await staffAnswers(app.id, { reveal: true });
+    // What the customer can read in the portal: their messages and our replies, never internal notes.
+    const messages = app.conversation ? await allCustomerMessages(app.conversation.id) : [];
     withAnswers.push({
       reference: app.reference,
       service: app.service.name,
@@ -73,6 +89,12 @@ export async function exportCustomerData(userId: string, meta?: RequestMeta) {
       answers: answers?.values ?? {},
       documents: app.documents.map((d) => ({ type: d.documentType, filename: d.upload.originalFilename, bytes: d.upload.bytes })),
       history: app.statusHistory.map((h) => ({ from: h.fromStatus, to: h.toStatus, message: h.reason, at: h.createdAt.toISOString() })),
+      messages: messages.map((m) => ({
+        from: m.authorType === "CUSTOMER" ? "you" : "SME GEAR",
+        text: m.body,
+        files: m.attachments.map((a) => a.filename),
+        at: m.createdAt.toISOString(),
+      })),
     });
   }
 

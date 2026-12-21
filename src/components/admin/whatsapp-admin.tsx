@@ -11,13 +11,13 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, Di
 import { Field } from "@/components/ui/field";
 import { Input, Select, Textarea } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
+import { TEMPLATE_VARIABLES, type TemplateVariable, variablesFor } from "@/modules/whatsapp/template-rules";
 
 export type TemplateRow = { id: string; purpose: string; name: string; language: string; category: string; status: string; body: string };
 export type PurposeOption = { value: string; label: string };
 
-const VARIABLES = ["customerName", "serviceName", "applicationReference"] as const;
-const SAMPLES: Record<(typeof VARIABLES)[number], string> = { customerName: "Amina Bello", serviceName: "Business name registration", applicationReference: "SMG-2026-000123" };
-const preview = (body: string) => body.replace(/\{\{\s*(\w+)\s*\}\}/g, (whole, name: string) => SAMPLES[name as keyof typeof SAMPLES] ?? whole);
+const preview = (body: string) =>
+  body.replace(/\{\{\s*(\w+)\s*\}\}/g, (whole, name: string) => (name in TEMPLATE_VARIABLES ? TEMPLATE_VARIABLES[name as TemplateVariable].example : whole));
 
 /** Creates a template draft, or edits a draft or rejected template. */
 export function TemplateEditor({ purposes, template }: { purposes: PurposeOption[]; template?: TemplateRow }) {
@@ -27,6 +27,7 @@ export function TemplateEditor({ purposes, template }: { purposes: PurposeOption
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [message, setMessage] = useState<string | null>(null);
   const [body, setBody] = useState(template?.body ?? "Hello {{customerName}}, ");
+  const [purpose, setPurpose] = useState(template?.purpose ?? purposes[0]?.value ?? "");
   const editing = Boolean(template);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
@@ -80,7 +81,7 @@ export function TemplateEditor({ purposes, template }: { purposes: PurposeOption
           {message ? <Alert variant="error">{message}</Alert> : null}
           <Field id="wa-purpose" label="Used for" required error={errors.purpose}>
             {(control) => (
-              <Select {...control} name="purpose" defaultValue={template?.purpose ?? purposes[0]?.value}>
+              <Select {...control} name="purpose" value={purpose} onChange={(e) => setPurpose(e.target.value)}>
                 {purposes.map((p) => (
                   <option key={p.value} value={p.value}>
                     {p.label}
@@ -100,7 +101,9 @@ export function TemplateEditor({ purposes, template }: { purposes: PurposeOption
             label="Message"
             required
             error={errors.body}
-            description={`Variables: ${VARIABLES.map((v) => `{{${v}}}`).join(", ")}. Start and end with words, not a variable.`}
+            description={`Variables: ${variablesFor(purpose)
+              .map((v) => `{{${v}}}`)
+              .join(", ")}. Start and end with words, not a variable.`}
           >
             {(control) => <Textarea {...control} rows={6} value={body} onChange={(e) => setBody(e.target.value)} />}
           </Field>

@@ -184,7 +184,14 @@ export async function optOut(tx: Prisma.TransactionClient, contact: ContactRow, 
 
 /** START from WhatsApp: updates resume for a number still linked to an account. */
 export async function optIn(tx: Prisma.TransactionClient, contact: ContactRow, now = new Date()): Promise<boolean> {
-  if (!contact.userId || !contact.verifiedAt) return false;
+  if (!contact.userId || !contact.verifiedAt) {
+    // A confirmed management number turns its alerts back on.
+    const recipient = await tx.managementRecipient.findFirst({ where: { contactId: contact.id, phoneVerifiedAt: { not: null } }, select: { id: true } });
+    if (!recipient) return false;
+    await tx.whatsAppContact.update({ where: { id: contact.id }, data: { optedOutAt: null } });
+    await recordAudit({ actorType: "SYSTEM", actorId: null, action: "management_recipient.opted_in", entityType: "ManagementRecipient", entityId: recipient.id }, tx);
+    return true;
+  }
   await tx.whatsAppContact.update({ where: { id: contact.id }, data: { optedOutAt: null } });
   await tx.consentRecord.create({ data: { userId: contact.userId, purpose: CONSENT_PURPOSE, policyVersion: PRIVACY_POLICY_VERSION, grantedAt: now } });
   await recordAudit({ actorType: "USER", actorId: contact.userId, action: "whatsapp.opted_in", entityType: "User", entityId: contact.userId }, tx);

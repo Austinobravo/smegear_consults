@@ -28,6 +28,8 @@ export const PERMISSIONS = {
   "privacy.manage": "Handle customers' data deletion requests",
   "followups.manage": "See every follow-up, receive escalations of overdue work and acknowledge them",
   "followups.settings": "Change follow-up timings, reminders and the business calendar",
+  "management.alerts": "Register management alert recipients (WhatsApp numbers and emails) and choose what they receive",
+  "management.approve": "Approve or reject escalations staff write to management, before they are sent",
 } as const;
 
 export type Permission = keyof typeof PERMISSIONS;
@@ -48,8 +50,8 @@ export const SYSTEM_ROLES: readonly RoleDefinition[] = [
   {
     key: "ADMIN",
     name: "Admin",
-    description: "Runs day-to-day operations. Cannot manage staff or delete applications.",
-    permissions: ALL_PERMISSIONS.filter((p) => p !== "staff.manage" && p !== "registrations.delete"),
+    description: "Runs day-to-day operations. Cannot manage staff, delete applications or choose who receives management alerts.",
+    permissions: ALL_PERMISSIONS.filter((p) => p !== "staff.manage" && p !== "registrations.delete" && p !== "management.alerts"),
   },
   {
     key: "REGISTRATION_OFFICER",

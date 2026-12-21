@@ -390,6 +390,12 @@ window; replies inside the window are free. Check Meta's current pricing for Nig
 The cron-job.org `process-outbox` job already covers WhatsApp retries. To rotate the access token or app secret,
 replace the variable and redeploy; codes and connected numbers are unaffected.
 
+**Management alerts.** After `npm run db:seed`, submit the two management templates (`smegear_management_alert`,
+`smegear_management_summary`) with the others. Then, as a super admin, add recipients on
+`/admin/settings/management`; each number is confirmed by sending the code shown from that phone. Until WhatsApp is
+ready, alerts and summaries go by email only. Summaries and the delivery check run inside `process-outbox`; no new
+job is needed. The operations page's Health tab shows when each cron job last ran and flags one that is late or failing.
+
 ### 13.8 Your own domain, and moving to Pro
 
 - **Domain:** **Settings → Domains**, add `yourdomain.com` and follow the DNS instructions. Then set

@@ -445,4 +445,26 @@ describe("database constraints", () => {
     await expectRejected(`INSERT INTO waiting_periods (id, "applicationId", party, "startedAt", "updatedAt") VALUES ($1, $2, 'CUSTOMER', now(), now())`, [id(), applicationId], /waiting_periods_open_key/);
     await expectRejected(`INSERT INTO waiting_periods (id, "applicationId", party, "startedAt", "endedAt", "updatedAt") VALUES ($1, $2, 'NONE', now(), now(), now())`, [id(), applicationId], /waiting_periods_party_check/);
   });
+
+  it("keeps management recipients reachable, numbers unique, and staff escalations decided before they leave", async () => {
+    const recipient = (cols: string, values: string) => `INSERT INTO management_recipients (id, name, ${cols}"updatedAt") VALUES ($1, 'Folake', ${values}now())`;
+    await expectRejected(recipient("", ""), [id()], /management_recipients_channel_check/);
+    await expectRejected(recipient(`phone, `, `'enc', `), [id()], /management_recipients_channel_check/);
+    await expectRejected(recipient(`email, "summaryHour", `, `'a@example.com', 24, `), [id()], /management_recipients_channel_check/);
+    await db.query(recipient(`phone, "phoneIndex", `, `'enc', 'idx-1', `), [id()]);
+    await expectRejected(recipient(`phone, "phoneIndex", `, `'enc2', 'idx-1', `), [id()], /management_recipients_phoneIndex_key/);
+    // Email-only recipients have no number index, and many may.
+    await db.query(recipient(`email, `, `'a@example.com', `), [id()]);
+    await db.query(recipient(`email, `, `'b@example.com', `), [id()]);
+
+    const alert = (type: string, status: string, extra = "", extraValue = "") =>
+      `INSERT INTO management_alerts (id, type, status, reason, "dedupeKey", ${extra}"updatedAt") VALUES ($1, '${type}', '${status}', 'r', $1, ${extraValue}now())`;
+    await db.query(alert("STAFF_ESCALATION", "PENDING_APPROVAL"), [id()]);
+    await expectRejected(alert("STAFF_ESCALATION", "SENT"), [id()], /management_alerts_decision_check/);
+    await db.query(alert("STAFF_ESCALATION", "SENT", `"decidedAt", `, `now(), `), [id()]);
+    // Automatic alerts are sent without approval.
+    await db.query(alert("ESCALATED", "SENT", `level, `, `3, `), [id()]);
+    await expectRejected(alert("ESCALATED", "SENT", `level, `, `4, `), [id()], /management_alerts_decision_check/);
+    await expectRejected(`INSERT INTO management_alerts (id, type, status, reason, "dedupeKey", "updatedAt") VALUES ($1, 'ESCALATED', 'SENT', repeat('x', 601), $1, now())`, [id()], /management_alerts_decision_check/);
+  });
 });

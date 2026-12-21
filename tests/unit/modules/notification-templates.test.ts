@@ -24,6 +24,17 @@ const SAMPLES: Record<TemplateName, unknown> = {
   "application.reminder": { name: base.name, reference: base.reference, serviceName: base.serviceName, applicationId: "0193a5b2-7c1d-7e2f-8a3b-4c5d6e7f8091", reason: "draft", attempt: 1 },
   "staff.notice": { title: `New message from the applicant`, body: `CAC company registration, ${base.reference}`, path: "/admin/applications/0193a5b2-7c1d-7e2f-8a3b-4c5d6e7f8091/messages" },
   "staff.new_submission": { reference: base.reference, serviceName: base.serviceName, channel: "partner" },
+  "management.alert": {
+    title: "Overdue work",
+    reference: base.reference,
+    serviceName: base.serviceName,
+    status: "Under review",
+    staffName: "Tunde Bakare",
+    overdue: "2 days",
+    reason: "Review not started. NIN 12345678901 on file.",
+    path: "/admin/applications/0193a5b2-7c1d-7e2f-8a3b-4c5d6e7f8091",
+  },
+  "management.summary": { period: `the day before ${base.reference}`, counts: [{ label: "New applications", value: 4 }] },
   "privacy.deletion_requested": { name: base.name, reference: base.reference },
   "privacy.deletion_completed": { name: base.name, reference: base.reference },
   "privacy.deletion_declined": { name: base.name, reference: base.reference, reason: "Your application SMG-1 is still being processed." },
@@ -55,6 +66,14 @@ describe("notification templates", () => {
     expect(email.html).toContain("https://smegear.example/account/applications/0193a5b2-7c1d-7e2f-8a3b-4c5d6e7f8091/messages");
     expect(email.text).toContain("we do not put messages in emails");
     expect(() => checkPayload("conversation.staff_replied", { ...(SAMPLES["conversation.staff_replied"] as object), body: "hello" } as never)).toThrow(InvalidPayloadError);
+  });
+
+  it("keeps identity numbers out of management alert emails and links only into the admin portal", () => {
+    const email = renderTemplate("management.alert", SAMPLES["management.alert"], urls);
+    expect(email.text).not.toContain("12345678901");
+    expect(email.text).toContain("[number removed]");
+    expect(email.text).toContain("Assigned officer: Tunde Bakare");
+    expect(() => renderTemplate("management.alert", { ...(SAMPLES["management.alert"] as object), path: "https://evil.example/x" }, urls)).toThrow();
   });
 
   it("only links staff notice emails inside the staff portal", () => {

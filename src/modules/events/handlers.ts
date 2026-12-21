@@ -2,6 +2,7 @@ import "server-only";
 
 import { getDb } from "@/lib/db/client";
 import { listAssignableStaff } from "@/modules/assignments/assignment.service";
+import { raiseAlert } from "@/modules/management/alerts.service";
 import { reassessForEvent } from "@/modules/follow-ups/engine";
 import { enqueueEmails } from "@/modules/notifications/outbox";
 import { customerWantsEmail, loadRules, staffOptedIn } from "@/modules/notifications/settings.service";
@@ -170,8 +171,24 @@ async function withAuthority(event: StoredEvent<"application.waiting_changed">):
 /** Every application event can open or close follow-ups. */
 const followUps = (event: StoredEvent) => reassessForEvent(event);
 
+/** Management alerts for routine events, only when some recipient asked for them. */
+async function managementAlert(event: StoredEvent<"application.submitted" | "application.status_changed">): Promise<void> {
+  if (!event.applicationId) return;
+  const completed = event.type === "application.status_changed" && (event as StoredEvent<"application.status_changed">).payload.to === "COMPLETED";
+  if (event.type !== "application.submitted" && !completed) return;
+  const app = await applicationLabel(event.applicationId);
+  if (!app) return;
+  await raiseAlert({
+    type: completed ? "COMPLETED" : "NEW_APPLICATION",
+    applicationId: event.applicationId,
+    reason: completed ? `${app.service.name} completed.` : `New ${app.service.name} application.`,
+    dedupeKey: `event:${event.id}:management`,
+    onlyIfWanted: true,
+  });
+}
+
 export const EVENT_HANDLERS: HandlerRegistry = {
-  "application.submitted": [newSubmission, (event) => notifyApplicantOnWhatsApp(event).then(() => undefined), followUps],
+  "application.submitted": [newSubmission, (event) => notifyApplicantOnWhatsApp(event).then(() => undefined), followUps, managementAlert],
   "application.assigned": [
     async (event) => {
       if (!event.applicationId) return;
@@ -216,6 +233,7 @@ export const EVENT_HANDLERS: HandlerRegistry = {
         body: `${where}: ${STATUS_META[event.payload.from].label} → ${STATUS_META[event.payload.to].label}.`,
       })),
     followUps,
+    managementAlert,
   ],
 };
 

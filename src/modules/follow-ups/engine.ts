@@ -4,6 +4,7 @@ import type { FollowUpChannel, FollowUpAudience, FollowUpKind, FollowUpStatus, P
 import { getDb } from "@/lib/db/client";
 import { log } from "@/lib/log";
 import { effectivePermissions } from "@/lib/rbac/permissions";
+import { raiseAlertSafely } from "@/modules/management/alerts.service";
 import { enqueueEmails } from "@/modules/notifications/outbox";
 import { customerWantsEmail, loadRules } from "@/modules/notifications/settings.service";
 import { type Notice, notifyStaff } from "@/modules/notifications/staff-notify";
@@ -372,6 +373,20 @@ async function escalate(task: StepTask, policy: Policy, def: KindDefinition, ctx
     body: `${where}: ${task.reason}`,
   }));
   const reached = await notifyStaff(notices);
+  // Management hears when work reaches the top, and when nobody has taken an application on.
+  if (level === 3 || (level === 2 && task.kind === "UNASSIGNED")) {
+    await raiseAlertSafely(
+      {
+        type: task.kind === "UNASSIGNED" ? "UNASSIGNED" : "ESCALATED",
+        applicationId: task.applicationId,
+        reason: `${def.label}. ${task.reason}`,
+        level,
+        overdueSince: task.dueAt,
+        dedupeKey: `followup:${task.id}:management`,
+      },
+      now,
+    );
+  }
   await recordAttempts(
     task.id,
     recipients.map((adminId) => ({

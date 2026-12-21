@@ -73,7 +73,7 @@ function validate(input: TemplateInput): { path: string; message: string }[] {
   const errors: { path: string; message: string }[] = [];
   if (!isTemplatePurpose(input.purpose)) errors.push({ path: "purpose", message: "Choose what the template is for." });
   if (!TEMPLATE_NAME_PATTERN.test(input.name)) errors.push({ path: "name", message: "Use lower-case letters, digits and underscores only." });
-  const parsed = parseTemplateBody(input.body);
+  const parsed = parseTemplateBody(input.body, input.purpose);
   if (!parsed.ok) for (const message of parsed.errors) errors.push({ path: "body", message });
   return errors;
 }
@@ -123,10 +123,10 @@ export async function submitTemplate(admin: Admin, id: string, context: Context 
   const provider = getWhatsAppProvider();
   if (!provider) return { ok: false, reason: "not_configured" };
   const db = getDb();
-  const template = await db.whatsAppTemplate.findUnique({ where: { id }, select: { status: true, name: true, language: true, category: true, body: true } });
+  const template = await db.whatsAppTemplate.findUnique({ where: { id }, select: { status: true, name: true, language: true, category: true, body: true, purpose: true } });
   if (!template) return { ok: false, reason: "not_found" };
   if (template.status !== "DRAFT") return { ok: false, reason: "not_submittable" };
-  const parsed = parseTemplateBody(template.body);
+  const parsed = parseTemplateBody(template.body, template.purpose);
   if (!parsed.ok) return { ok: false, reason: "invalid", errors: parsed.errors.map((message) => ({ path: "body", message })) };
   let result: { id: string; status: string; category: string };
   try {

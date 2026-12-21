@@ -17,7 +17,9 @@ import { uuidv7 } from "@/modules/registrations/ids";
 import { checkFile } from "@/modules/uploads/file-check";
 import { DOCUMENT_KINDS } from "@/registration-engine/uploads";
 
-import { type ContactRow, findOrCreateContact, optIn, optOut, parseLinkAttempt, redeemLinkCode } from "./contacts.service";
+import { parseManagementAttempt, redeemManagementCode } from "@/modules/management/recipients.service";
+
+import { type ContactRow, findOrCreateContact, optIn, optOut, parseLinkAttempt, phoneIndex, redeemLinkCode } from "./contacts.service";
 import { encryptContent, queueSystemReply } from "./outbox.service";
 import { toE164 } from "./phone";
 
@@ -181,6 +183,8 @@ const REPLIES = {
   stopped: "You will not get any more WhatsApp messages from SME GEAR. Reply START to get them again. Your account and emails are not affected.",
   started: "WhatsApp updates from SME GEAR are back on. Reply STOP at any time to stop.",
   startUnlinked: "To get updates here, connect this number from your SME GEAR account: Notifications, then WhatsApp.",
+  managementConfirmed: "This number will now receive SME GEAR management alerts. Reply STOP at any time to stop them.",
+  managementBadCode: "That code has expired or is not for this number. Ask a super admin for a new code.",
 } as const;
 
 const UNSUPPORTED: Record<string, string> = {
@@ -301,7 +305,18 @@ async function handleInbound(message: InboundMessage, profileName: string | null
   const record = (tx: Prisma.TransactionClient, kind: WhatsAppMessageKind = "TEXT") =>
     tx.whatsAppMessage.create({ data: { direction: "INBOUND", kind, contactId: contact.id, providerMessageId: message.id } });
 
-  // Connecting a number, STOP and START are handled here and never stored as conversation messages.
+  // Connecting a number, confirming a management number, STOP and START are handled here and
+  // never stored as conversation messages.
+  const management = message.type === "text" ? parseManagementAttempt(text) : null;
+  if (management !== null) {
+    const e164 = toE164(message.from);
+    await inTransactionOnce(async (tx) => {
+      await record(tx);
+      const confirmed = management ? await redeemManagementCode(tx, management, { id: contact.id, phoneIndex: phoneIndex(e164) }, now) : false;
+      await queueSystemReply(tx, { contactId: contact.id, text: confirmed ? REPLIES.managementConfirmed : REPLIES.managementBadCode, purpose: "system.link", dedupeKey: `reply:${message.id}` });
+    });
+    return;
+  }
   const code = message.type === "text" ? parseLinkAttempt(text) : null;
   if (code !== null) {
     await inTransactionOnce(async (tx) => {

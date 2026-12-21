@@ -396,6 +396,9 @@ model AdminUser {
   followUpsAcknowledged FollowUpTask[]              @relation("FollowUpAcknowledger")
   followUpAttempts      FollowUpAttempt[]
   escalationsAcked      Escalation[]                @relation("EscalationAcknowledger")
+  managementAlerts      ManagementAlert[]           @relation("ManagementAlertCreator")
+  managementDecisions   ManagementAlert[]           @relation("ManagementAlertDecider")
+  managementRecipients  ManagementRecipient[]
   slaPoliciesEdited     SlaPolicy[]
   calendarEdited        BusinessCalendar[]
   holidaysAdded         BusinessHoliday[]
@@ -699,6 +702,7 @@ model RegistrationApplication {
   followUps         FollowUpTask[]
   escalations       Escalation[]
   waitingPeriods    WaitingPeriod[]
+  managementAlerts  ManagementAlert[]
 
   guestApplicant     GuestApplicant?
   businessDetail     BusinessDetail?
@@ -1392,8 +1396,9 @@ model WhatsAppContact {
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
-  user     User?             @relation(fields: [userId], references: [id], onDelete: Cascade)
-  messages WhatsAppMessage[]
+  user       User?                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages   WhatsAppMessage[]
+  management ManagementRecipient?
 
   @@map("whatsapp_contacts")
 }
@@ -1806,4 +1811,109 @@ model WaitingPeriod {
   @@index([applicationId, startedAt])
   @@index([party, endedAt])
   @@map("waiting_periods")
+}
+
+// ─── Management alerts and operations (communications Phase 6) ──────────────
+
+/// What management is told about. Each recipient chooses theirs.
+enum ManagementAlertType {
+  NEW_APPLICATION
+  UNASSIGNED
+  ESCALATED
+  STAFF_ESCALATION
+  DELIVERY_FAILURES
+  COMPLETED
+}
+
+/// PENDING_APPROVAL: written by staff, waiting for an approver; nothing is sent until approved.
+enum ManagementAlertStatus {
+  PENDING_APPROVAL
+  REJECTED
+  SENT
+  NO_RECIPIENTS
+}
+
+enum SummaryFrequency {
+  NONE
+  DAILY
+  WEEKLY
+}
+
+/// Someone management alerts go to: a confirmed WhatsApp number, an email address, or both.
+/// Registered by a super admin; a number receives nothing until a code is sent from it.
+model ManagementRecipient {
+  id              String                @id @default(uuid(7))
+  name            String
+  /// lower-cased
+  email           String?
+  /// encrypted E.164 number
+  phone           String?
+  /// HMAC blind index of the number's digits: the code must come from this number.
+  phoneIndex      String?
+  /// Set when the number confirmed with a code.
+  contactId       String?               @unique
+  phoneVerifiedAt DateTime?
+  codeHash        String?               @unique
+  codeExpiresAt   DateTime?
+  alerts          ManagementAlertType[]
+  /// Alerts as they happen; summaries follow `summary`.
+  immediate       Boolean               @default(true)
+  summary         SummaryFrequency      @default(DAILY)
+  /// Lagos hour (0-23) for summaries; weekly ones go on Mondays.
+  summaryHour     Int                   @default(8)
+  /// The last period summarised (e.g. 2026-12-21 or 2026-W52), so each goes once.
+  lastSummaryKey  String?
+  active          Boolean               @default(true)
+  createdById     String?
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+
+  contact   WhatsAppContact? @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  createdBy AdminUser?       @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@map("management_recipients")
+}
+
+/// One alert to management. Automatic ones are sent at once; one written by staff waits for
+/// approval. Deliveries are WhatsApp messages and emails with keys starting `mgmt:<id>:`.
+model ManagementAlert {
+  id            String                @id @default(uuid(7))
+  type          ManagementAlertType
+  status        ManagementAlertStatus
+  applicationId String?
+  /// Staff-facing text: service, reference and what is wrong; never identity numbers.
+  reason        String
+  level         Int?
+  createdById   String?
+  decidedById   String?
+  decidedAt     DateTime?
+  decisionNote  String?
+  sentAt        DateTime?
+  recipients    Int                   @default(0)
+  dedupeKey     String                @unique
+  createdAt     DateTime              @default(now())
+  updatedAt     DateTime              @updatedAt
+
+  application RegistrationApplication? @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  createdBy   AdminUser?               @relation("ManagementAlertCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  decidedBy   AdminUser?               @relation("ManagementAlertDecider", fields: [decidedById], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([applicationId])
+  @@map("management_alerts")
+}
+
+/// The last run of each scheduled job, for the operations page.
+model JobRun {
+  name           String    @id
+  lastStartedAt  DateTime
+  lastFinishedAt DateTime?
+  lastOk         Boolean   @default(true)
+  /// An error class, never a message.
+  lastError      String?
+  durationMs     Int?
+  runs           Int       @default(0)
+  updatedAt      DateTime  @updatedAt
+
+  @@map("job_runs")
 }

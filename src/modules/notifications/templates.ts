@@ -44,6 +44,22 @@ export const TEMPLATE_PAYLOADS = {
     body: z.string().trim().max(300),
     path: z.string().regex(/^\/admin(\/[a-z0-9-]+)*$/),
   }),
+  /** A management alert (see the management alert recipients). Labels, reference and staff-facing reason only. */
+  "management.alert": z.strictObject({
+    title: z.string().trim().min(1).max(160),
+    reference: reference.optional(),
+    serviceName: serviceName.optional(),
+    status: z.string().trim().max(60).optional(),
+    staffName: z.string().trim().max(160).optional(),
+    overdue: z.string().trim().max(60).optional(),
+    reason: z.string().trim().min(1).max(600),
+    path: z.string().regex(/^\/admin(\/[a-z0-9-]+)*$/),
+  }),
+  /** The daily or weekly management summary: counts only. */
+  "management.summary": z.strictObject({
+    period: z.string().trim().min(1).max(80),
+    counts: z.array(z.strictObject({ label: z.string().trim().min(1).max(60), value: z.number().int().min(0) })).min(1).max(20),
+  }),
   "staff.new_submission": z.strictObject({ reference, serviceName, channel: z.enum(["customer", "partner", "staff"]), resubmitted: z.boolean().default(false) }),
   "privacy.deletion_requested": z.strictObject({ name, reference }),
   "privacy.deletion_completed": z.strictObject({ name, reference }),
@@ -223,6 +239,46 @@ const RENDERERS: { [T in TemplateName]: (payload: z.output<(typeof TEMPLATE_PAYL
       {
         html: `<p style="color:#64748b;font-size:13px">You asked for these emails. Change them in <a href="${escapeHtml(settings)}">your notification settings</a>.</p>`,
         text: `\n\nYou asked for these emails. Change them in your notification settings: ${settings}`,
+      },
+    ]);
+  },
+
+  "management.alert": (p, urls) => {
+    const url = `${urls.base}${p.path}`;
+    const rows = [
+      ["Application", p.reference],
+      ["Service", p.serviceName],
+      ["Status", p.status],
+      ["Assigned officer", p.staffName],
+      ["Time overdue", p.overdue],
+    ].filter((row): row is [string, string] => Boolean(row[1]));
+    const reason = redactSensitive(p.reason);
+    return compose(`SME GEAR management alert: ${p.title}${p.reference ? ` (${p.reference})` : ""}`, [
+      {
+        html: rows.length ? `<table style="margin:12px 0;border-collapse:collapse">${rows.map(([k, v]) => `<tr><td style="padding:4px 16px 4px 0;color:#64748b">${escapeHtml(k)}</td><td style="padding:4px 0;font-weight:bold">${escapeHtml(v)}</td></tr>`).join("")}</table>` : "",
+        text: rows.map(([k, v]) => `${k}: ${v}`).join("\n"),
+      },
+      { html: `<p style="margin:16px 0 4px;font-weight:bold">Reason</p><p style="margin:0;white-space:pre-wrap">${escapeHtml(reason)}</p>`, text: `\n\nReason: ${reason}` },
+      { html: button(url, "Review in the admin dashboard"), text: `\n\nReview in the admin dashboard: ${url}` },
+      {
+        html: `<p style="color:#64748b;font-size:13px">You receive these as a registered management contact. A super admin can change what you receive.</p>`,
+        text: `\n\nYou receive these as a registered management contact. A super admin can change what you receive.`,
+      },
+    ]);
+  },
+
+  "management.summary": (p, urls) => {
+    const url = `${urls.base}/admin/operations`;
+    return compose(`SME GEAR summary for ${p.period}`, [
+      { html: `<p>New and completed applications for ${escapeHtml(p.period)}; everything else as it stands now.</p>`, text: `New and completed applications for ${p.period}; everything else as it stands now.\n\n` },
+      {
+        html: `<table style="margin:12px 0;border-collapse:collapse">${p.counts.map((c) => `<tr><td style="padding:4px 24px 4px 0">${escapeHtml(c.label)}</td><td style="padding:4px 0;font-weight:bold;text-align:right">${c.value}</td></tr>`).join("")}</table>`,
+        text: p.counts.map((c) => `${c.label}: ${c.value}`).join("\n"),
+      },
+      { html: button(url, "Open operations"), text: `\n\nOpen operations: ${url}` },
+      {
+        html: `<p style="color:#64748b;font-size:13px">You receive this summary as a registered management contact. A super admin can change it.</p>`,
+        text: `\n\nYou receive this summary as a registered management contact. A super admin can change it.`,
       },
     ]);
   },

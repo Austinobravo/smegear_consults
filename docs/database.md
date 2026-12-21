@@ -292,6 +292,16 @@ in year 2000). **WaitingPeriod**: `applicationId`, `party` (`STAFF | CUSTOMER | 
 one open period per application (partial unique index). `RegistrationApplication` gains `authorityName?` and
 `authorityExpectedAt?`. Added by `20261223000000_follow_ups` (additive, with a backfill of open waiting periods;
 rollback in its header).
+
+**ManagementRecipient**: `name`, `email?`, `phone?` (encrypted), `phoneIndex?` (keyed hash; unique when set),
+`contactId?` (unique, the confirmed WhatsApp contact), `phoneVerifiedAt?`, `codeHash?` (unique) and `codeExpiresAt?`,
+`alerts` (array of `ManagementAlertType`), `immediate`, `summary` (`NONE | DAILY | WEEKLY`), `summaryHour`,
+`lastSummaryKey?`, `active`. CHECK: an email or a number; number and index together; hour 0 to 23.
+**ManagementAlert**: `type`, `status` (`PENDING_APPROVAL | REJECTED | SENT | NO_RECIPIENTS`), `applicationId?`,
+`reason` (at most 600 characters), `level?` (1 to 3), author, decider, decision time and note, `sentAt?`,
+`recipients`, `dedupeKey` (unique). CHECK: a staff escalation leaves `PENDING_APPROVAL` only with a decision.
+**JobRun**: one row per cron job (`name` PK) with last start, finish, success, error class, duration and run count.
+Added by `20261224000000_management_alerts` (additive; rollback in its header).
 : `key` (PK, e.g. `login:ip:<hash>`), `windowStart`, `count`. Updated with an atomic upsert and purged periodically.
 
 ## 7. Privacy (NDPA)

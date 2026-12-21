@@ -6,6 +6,7 @@ import { Suspense } from "react";
 
 import { NoAccess } from "@/components/admin/admin-page";
 import { AddFollowUp, AuthorityPanel, FollowUpActions } from "@/components/admin/follow-ups";
+import { EscalateToManagement } from "@/components/admin/management";
 import { CHANNEL_LABELS, formatDate, formatDateTime } from "@/components/admin/format";
 import { AssignmentPanel } from "@/components/admin/review/assignment-panel";
 import { DeleteApplication } from "@/components/admin/review/delete-application";
@@ -397,6 +398,11 @@ async function ApplicationContent({ params, searchParams }: { params: Promise<{ 
                       </li>
                     ))}
                   </ul>
+                </div>
+              ) : null}
+              {application.status !== "DRAFT" && !isTerminal(application.status) ? (
+                <div className="border-t border-slate-100 pt-3">
+                  <EscalateToManagement applicationId={id} reference={application.reference} />
                 </div>
               ) : null}
             </CardContent>

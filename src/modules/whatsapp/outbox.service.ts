@@ -14,7 +14,7 @@ import { uuidv7 } from "@/modules/registrations/ids";
 
 import { contactPhone, isWindowOpen } from "./contacts.service";
 import { maskPhone, toWaDigits } from "./phone";
-import { templateParams, type TemplatePurpose, type TemplateValues } from "./template-rules";
+import { isManagementPurpose, templateParams, type TemplatePurpose, type TemplateValues } from "./template-rules";
 
 /**
  * The WhatsApp send queue. Rows are written by the code that decides to send (usually inside
@@ -50,7 +50,7 @@ export function decryptContent<T>(row: { id: string; content: string | null }): 
 /** A notification template, once per dedupe key however often it is queued. */
 export async function queueTemplateMessage(
   db: Client,
-  input: { contactId: string; applicationId: string; purpose: TemplatePurpose; values: TemplateValues; dedupeKey: string },
+  input: { contactId: string; applicationId: string | null; purpose: TemplatePurpose; values: TemplateValues; dedupeKey: string },
 ): Promise<void> {
   const id = uuidv7();
   await db.whatsAppMessage.createMany({
@@ -136,7 +136,7 @@ const sendSelect = {
   content: true,
   nextAttemptAt: true,
   conversationMessageId: true,
-  contact: { select: { id: true, phone: true, userId: true, verifiedAt: true, optedOutAt: true, lastInboundAt: true } },
+  contact: { select: { id: true, phone: true, userId: true, verifiedAt: true, optedOutAt: true, lastInboundAt: true, management: { select: { active: true, phoneVerifiedAt: true } } } },
   conversationMessage: {
     select: {
       id: true,
@@ -153,8 +153,11 @@ async function sendOne(provider: WhatsAppProvider, row: SendRow, now: Date): Pro
   const contact = row.contact;
   const system = row.purpose?.startsWith("system.") ?? false;
   if (contact.optedOutAt && row.purpose !== "system.opt_out") throw new Stop("CANCELLED", "opted_out");
-  // Customers' own numbers only; automatic replies may go to anyone who just wrote to us.
-  if (!system && (!contact.userId || !contact.verifiedAt)) throw new Stop("CANCELLED", "not_connected");
+  // Management alerts only to an active recipient's confirmed number; everything else to customers'
+  // own numbers; automatic replies may go to anyone who just wrote to us.
+  if (row.purpose && isManagementPurpose(row.purpose)) {
+    if (!contact.management?.active || !contact.management.phoneVerifiedAt) throw new Stop("CANCELLED", "not_connected");
+  } else if (!system && (!contact.userId || !contact.verifiedAt)) throw new Stop("CANCELLED", "not_connected");
   const to = toWaDigits(contactPhone(contact));
 
   if (row.kind === "TEMPLATE") {
@@ -162,7 +165,7 @@ async function sendOne(provider: WhatsAppProvider, row: SendRow, now: Date): Pro
     const template = row.purpose ? await db.whatsAppTemplate.findFirst({ where: { purpose: row.purpose, status: "ACTIVE" }, select: { id: true, name: true, language: true, body: true } }) : null;
     if (!template) throw new Stop("FAILED", "template_unavailable");
     const values = decryptContent<TemplateValues>(row);
-    const params = values ? templateParams(template.body, values) : null;
+    const params = values ? templateParams(template.body, values, row.purpose) : null;
     if (!params) throw new Stop("FAILED", "template_invalid");
     const sent = await provider.sendTemplate(to, { name: template.name, language: template.language, params });
     return { providerMessageId: sent.providerMessageId, templateId: template.id };

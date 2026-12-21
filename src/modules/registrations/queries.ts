@@ -221,6 +221,8 @@ export async function staffContext(applicationId: string) {
       assignedAt: true,
       waitingOn: true,
       waitingOnSince: true,
+      authorityName: true,
+      authorityExpectedAt: true,
     },
   });
   if (!row) return null;
@@ -234,5 +236,7 @@ export async function staffContext(applicationId: string) {
     assignedAt: row.assignedAt,
     waitingOn: row.waitingOn,
     waitingOnSince: row.waitingOnSince,
+    authorityName: row.authorityName,
+    authorityExpectedAt: row.authorityExpectedAt,
   };
 }

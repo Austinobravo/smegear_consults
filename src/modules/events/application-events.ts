@@ -1,6 +1,7 @@
 import "server-only";
 
 import type { ApplicationStatus, Prisma } from "@/generated/prisma/client";
+import { setWaitingOn } from "@/modules/follow-ups/waiting";
 import { type ApplicationEvent, queueApplicationEmails } from "@/modules/notifications/application-emails";
 
 import { type EventActor, publishEvent } from "./events.service";
@@ -31,12 +32,8 @@ export async function recordApplicationEvent(
     event.kind === "submitted" ? (event.resubmitted ? "RESUBMITTED" : "SUBMITTED") : event.kind === "status" ? event.status : null;
   if (!to) return;
 
-  // The clock restarts only when it becomes someone else's move.
-  const waitingOn = WAITING_ON_BY_STATUS[to];
-  await tx.registrationApplication.updateMany({
-    where: { id: applicationId, waitingOn: { not: waitingOn } },
-    data: { waitingOn, waitingOnSince: waitingOn === "NONE" ? null : new Date() },
-  });
+  // The clock restarts only when it becomes someone else's move; each party has its own.
+  await setWaitingOn(tx, applicationId, WAITING_ON_BY_STATUS[to]);
 
   const common = { key: `history:${input.historyId}`, applicationId, actor: input.actor, correlationId: input.correlationId };
   if (event.kind === "submitted") {

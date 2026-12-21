@@ -125,7 +125,9 @@ run repeatedly or late.
 | `/api/cron/cleanup-uploads` | hourly | Deletes expired, failed and removed files from Cloudinary |
 | `/api/cron/purge-expired` | daily | Deletes sessions, codes and links more than 30 days past expiry |
 
-`process-outbox` also processes stored WhatsApp webhooks, sends queued WhatsApp messages and deletes old webhook rows.
+`process-outbox` also processes stored WhatsApp webhooks, sends queued WhatsApp messages, deletes old webhook rows and runs follow-ups (reminders and escalations). Follow-ups need no extra job, but they are only as punctual as this one: keep it at every 5 minutes.
+
+Holidays: `npm run db:seed` adds the fixed Nigerian public holidays once; Good Friday and Easter Monday are computed. Add Eid, Maulud and any moved or declared days in `/admin/settings/follow-ups` when the government announces them.
 
 On a Linux server, crontab works:
 

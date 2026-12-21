@@ -24,6 +24,7 @@ export const TEMPLATE_PURPOSES = {
   "application.completed": "Registration completed",
   "application.cancelled": "Application cancelled",
   "conversation.staff_replied": "New message from our team",
+  "application.reminder": "Reminder: we need your attention",
 } as const;
 export type TemplatePurpose = keyof typeof TEMPLATE_PURPOSES;
 export const isTemplatePurpose = (value: string): value is TemplatePurpose => value in TEMPLATE_PURPOSES;
@@ -95,5 +96,10 @@ export const DEFAULT_TEMPLATES: { purpose: TemplatePurpose; name: string; body: 
     purpose: "conversation.staff_replied",
     name: "smegear_new_message",
     body: "Hello {{customerName}}, our team has replied about your {{serviceName}} application ({{applicationReference}}).\n\nSign in to your SME GEAR account to read it, or reply here.",
+  },
+  {
+    purpose: "application.reminder",
+    name: "smegear_follow_up",
+    body: "Hello {{customerName}}, your {{serviceName}} application is still waiting for your attention.\n\nPlease sign in to your SME GEAR account to continue.\n\nReference: {{applicationReference}}. If you need help, simply reply to this message.",
   },
 ];

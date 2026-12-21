@@ -1,11 +1,12 @@
-import { ArrowLeft, Award, Download, FileText, History, Mail, MessageSquare, MessagesSquare, Pencil, Phone, TriangleAlert, User, UserCog } from "lucide-react";
+import { ArrowLeft, Award, Download, FileText, History, ListChecks, Mail, MessageSquare, MessagesSquare, Pencil, Phone, TriangleAlert, User, UserCog } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Suspense } from "react";
 
 import { NoAccess } from "@/components/admin/admin-page";
-import { CHANNEL_LABELS, formatDateTime } from "@/components/admin/format";
+import { AddFollowUp, AuthorityPanel, FollowUpActions } from "@/components/admin/follow-ups";
+import { CHANNEL_LABELS, formatDate, formatDateTime } from "@/components/admin/format";
 import { AssignmentPanel } from "@/components/admin/review/assignment-panel";
 import { DeleteApplication } from "@/components/admin/review/delete-application";
 import { DocumentReview } from "@/components/admin/review/document-review";
@@ -23,6 +24,9 @@ import { requireAdmin } from "@/lib/auth/session";
 import { formatBytes } from "@/lib/utils";
 import { assignmentHistory, type AssignmentHistoryEntry, listAssignableStaff } from "@/modules/assignments/assignment.service";
 import { WAITING_ON_LABELS } from "@/modules/events/waiting-on";
+import { LEVEL_LABELS, STATUS_LABELS } from "@/modules/follow-ups/kinds";
+import { listFollowUps } from "@/modules/follow-ups/tasks.service";
+import { applicationClocks } from "@/modules/follow-ups/waiting";
 import { isAmendable, staffAnswers } from "@/modules/registrations/applications.service";
 import { documentDownloadPath } from "@/modules/registrations/dto";
 import { fileInfoFor, getApplication, listDocuments, listHistory, staffContext, uploadIdsInAnswers } from "@/modules/registrations/queries";
@@ -57,6 +61,14 @@ function assignmentSentence(entry: AssignmentHistoryEntry): string {
 }
 const REVIEW_TONE = { PENDING: "neutral", ACCEPTED: "success", REJECTED: "danger" } as const;
 
+/** Minutes as days and hours, for the waiting clocks. */
+function duration(minutes: number): string {
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.round(minutes / 60);
+  if (hours < 48) return `${hours} h`;
+  return `${Math.floor(hours / 24)} d ${hours % 24} h`;
+}
+
 /** Every answer and document a correction request can point at. */
 function correctionTargets(definition: ServiceDefinition): CorrectionTargets {
   const fields: CorrectionTargets["fields"] = [];
@@ -75,7 +87,8 @@ async function ApplicationContent({ params, searchParams }: { params: Promise<{ 
   if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
   const can = (permission: Parameters<typeof admin.permissions.has>[0]) => admin.permissions.has(permission);
   const scope = { kind: "staff" as const };
-  const [application, history, context, notes, answers, allDocuments, assignable, assignments] = await Promise.all([
+  const actor = { adminId: admin.adminId, permissions: admin.permissions };
+  const [application, history, context, notes, answers, allDocuments, assignable, assignments, followUps, clocks] = await Promise.all([
     getApplication(scope, id),
     listHistory(scope, id),
     staffContext(id),
@@ -84,6 +97,8 @@ async function ApplicationContent({ params, searchParams }: { params: Promise<{ 
     can("documents.read") ? listDocuments(scope, id) : null,
     can("registrations.assign") ? listAssignableStaff() : null,
     assignmentHistory(id, 5),
+    listFollowUps(actor, { applicationId: id, page: 1, pageSize: 20 }),
+    applicationClocks(id),
   ]);
   if (!application || !history || !context || !notes || !answers) notFound();
 
@@ -333,11 +348,31 @@ async function ApplicationContent({ params, searchParams }: { params: Promise<{ 
                 <div>
                   <dt className="text-slate-500">Waiting on</dt>
                   <dd className="mt-0.5 font-medium text-slate-900">
-                    {WAITING_ON_LABELS[context.waitingOn]}
+                    {context.waitingOn === "AUTHORITY" && context.authorityName ? context.authorityName : WAITING_ON_LABELS[context.waitingOn]}
                     {context.waitingOnSince ? <span className="block text-xs font-normal text-slate-500">since {formatDateTime(context.waitingOnSince.toISOString())}</span> : null}
+                    {context.authorityExpectedAt ? <span className="block text-xs font-normal text-slate-500">expected by {formatDate(context.authorityExpectedAt.toISOString())}</span> : null}
+                  </dd>
+                </div>
+                <div className="sm:col-span-2 xl:col-span-1 2xl:col-span-2">
+                  <dt className="text-slate-500">Time so far</dt>
+                  <dd className="mt-0.5 text-slate-900">
+                    Our team {duration(clocks.STAFF)} · Applicant {duration(clocks.CUSTOMER)}
+                    {clocks.AUTHORITY > 0 || context.waitingOn === "AUTHORITY" ? ` · Agencies ${duration(clocks.AUTHORITY)}` : ""}
                   </dd>
                 </div>
               </dl>
+              {can("registrations.transition") && (context.waitingOn === "AUTHORITY" || application.status === "UNDER_REVIEW" || application.status === "APPROVED") ? (
+                <div className="border-t border-slate-100 pt-3">
+                  <h3 className="mb-2 text-sm font-semibold text-slate-700">Filed with an agency?</h3>
+                  <AuthorityPanel
+                    key={`${context.waitingOn}-${context.authorityName}-${context.authorityExpectedAt?.toISOString()}`}
+                    applicationId={id}
+                    waiting={context.waitingOn === "AUTHORITY"}
+                    authorityName={context.authorityName}
+                    expectedAt={context.authorityExpectedAt?.toISOString() ?? null}
+                  />
+                </div>
+              ) : null}
               {assignable && !isTerminal(application.status) ? (
                 <AssignmentPanel
                   // Remounts with the new assignee after a change, so the form starts from what is saved.
@@ -366,6 +401,44 @@ async function ApplicationContent({ params, searchParams }: { params: Promise<{ 
               ) : null}
             </CardContent>
           </Card>
+
+          {followUps.ok && (followUps.items.length > 0 || !isTerminal(application.status)) && application.status !== "DRAFT" ? (
+            <Card>
+              <CardContent className="flex flex-col gap-4">
+                <h2 className="flex items-center gap-2 text-lg font-bold">
+                  <ListChecks aria-hidden="true" className="size-5 text-brand-600" />
+                  Follow-ups
+                </h2>
+                {followUps.items.length === 0 ? <p className="text-sm text-slate-600">Nothing is due on this application.</p> : null}
+                <ul className="flex flex-col gap-3">
+                  {followUps.items.map((item) => {
+                    const late = item.dueAt < new Date();
+                    return (
+                      <li key={item.id} className="flex flex-col gap-2 rounded-xl p-3 ring-1 ring-slate-200">
+                        <p className="flex flex-wrap items-center gap-2 text-sm">
+                          <span className="font-semibold text-slate-900">{item.kindLabel}</span>
+                          <Badge tone={late ? "danger" : item.status === "IN_PROGRESS" ? "progress" : "info"}>{STATUS_LABELS[item.status]}</Badge>
+                          {item.escalationLevel > 0 ? <Badge tone={item.escalationLevel >= 2 ? "danger" : "warning"}>{LEVEL_LABELS[item.escalationLevel]}</Badge> : null}
+                        </p>
+                        <p className="text-sm text-slate-700">{item.reason}</p>
+                        <p className="text-xs text-slate-500">
+                          {late ? "Was due" : "Due"} {formatDateTime(item.dueAt.toISOString())}
+                          {item.owner ? ` · ${item.owner.id === admin.adminId ? "yours" : item.owner.fullName}` : ""}
+                          {item.reminders > 0 ? ` · applicant reminded ${item.reminders === 1 ? "once" : `${item.reminders} times`}` : ""}
+                        </p>
+                        {item.owner?.id === admin.adminId || can("followups.manage") ? (
+                          <FollowUpActions id={item.id} label={item.kindLabel} acknowledged={Boolean(item.acknowledgedAt)} />
+                        ) : null}
+                      </li>
+                    );
+                  })}
+                </ul>
+                {!isTerminal(application.status) ? (
+                  <AddFollowUp applicationId={id} viewerId={admin.adminId} staff={can("followups.manage") || can("registrations.assign") ? (assignable ?? (await listAssignableStaff())) : null} />
+                ) : null}
+              </CardContent>
+            </Card>
+          ) : null}
 
           {can("registrations.transition") ? (
             <Card>

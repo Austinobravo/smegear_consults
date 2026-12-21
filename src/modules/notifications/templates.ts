@@ -36,6 +36,8 @@ export const TEMPLATE_PAYLOADS = {
   "application.created_by_staff": z.strictObject({ ...applicationBase }),
   /** No message text: only that there is a message, and where to read it after signing in. */
   "conversation.staff_replied": z.strictObject({ name, reference, serviceName, applicationId: z.uuid() }),
+  /** A follow-up reminder to an account holder; never says what is missing (that stays in their account). */
+  "application.reminder": z.strictObject({ name, reference, serviceName, applicationId: z.uuid(), reason: z.enum(["action", "reply", "draft"]), attempt: z.number().int().min(1).max(5) }),
   /** An email copy of a staff portal notice, for staff who asked for one. Labels and references only. */
   "staff.notice": z.strictObject({
     title: z.string().trim().min(1).max(160),
@@ -187,6 +189,28 @@ const RENDERERS: { [T in TemplateName]: (payload: z.output<(typeof TEMPLATE_PAYL
       para("To keep your details private, we do not put messages in emails. Sign in to read it and reply."),
       { html: button(url, "Read the message"), text: `\n\nRead the message: ${url}` },
       para("We will not email you again about further messages until you have read this one."),
+    ]);
+  },
+
+  "application.reminder": (p, urls) => {
+    const path = { action: "", reply: "/messages", draft: "/edit" }[p.reason];
+    const url = `${urls.base}/account/applications/${p.applicationId}${path}`;
+    const subject = {
+      action: `Reminder: your application needs you (${p.reference})`,
+      reply: `Reminder: we are waiting for your reply (${p.reference})`,
+      draft: `You have not finished your application (${p.reference})`,
+    }[p.reason];
+    const sentence = {
+      action: `Your ${p.serviceName} application (${p.reference}) is still waiting for something from you. Sign in to see what we need; we cannot continue without it.`,
+      reply: `Our team asked you something about your ${p.serviceName} application (${p.reference}) and is waiting for your answer.`,
+      draft: `You started a ${p.serviceName} application (${p.reference}) but have not submitted it yet. Your answers are saved, so you can carry on where you stopped.`,
+    }[p.reason];
+    const action = { action: "See what we need", reply: "Read and reply", draft: "Continue your application" }[p.reason];
+    return compose(subject, [
+      { html: `<p>${escapeHtml(greeting(p.name))}</p>`, text: greeting(p.name) },
+      para(sentence),
+      { html: button(url, action), text: `\n\n${action}: ${url}` },
+      para("If you need help, reply in your account and our team will answer. You can turn reminders off in your notification settings."),
     ]);
   },
 

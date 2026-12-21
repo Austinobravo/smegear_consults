@@ -2,9 +2,10 @@ import "server-only";
 
 import { getDb } from "@/lib/db/client";
 import { listAssignableStaff } from "@/modules/assignments/assignment.service";
+import { reassessForEvent } from "@/modules/follow-ups/engine";
 import { enqueueEmails } from "@/modules/notifications/outbox";
-import { STAFF_TOPIC_FOR_NOTICE } from "@/modules/notifications/rules";
-import { customerWantsEmail, loadRules, staffOptedIn, staffWantingEmail } from "@/modules/notifications/settings.service";
+import { customerWantsEmail, loadRules, staffOptedIn } from "@/modules/notifications/settings.service";
+import { type Notice, notifyStaff } from "@/modules/notifications/staff-notify";
 import { notifyApplicantOnWhatsApp } from "@/modules/whatsapp/notify";
 import { STATUS_META } from "@/registration-engine/status";
 
@@ -15,59 +16,6 @@ import { type EventSummary, type HandlerRegistry, processEvents, type StoredEven
  * when the event is handled (not when it happened), and never to the person who acted.
  * Each notice has a dedupe key, so handling an event twice never notifies twice.
  */
-
-type Notice = { adminId: string; applicationId: string; type: string; title: string; body: string; dedupeKey: string };
-
-async function notifyStaff(notices: Notice[]): Promise<void> {
-  if (notices.length === 0) return;
-  const db = getDb();
-  // Deactivated or deleted staff are not notified.
-  const active = new Set(
-    (
-      await db.adminUser.findMany({
-        where: { id: { in: [...new Set(notices.map((n) => n.adminId))] }, isActive: true, deletedAt: null },
-        select: { id: true },
-      })
-    ).map((a) => a.id),
-  );
-  const data = notices.filter((n) => active.has(n.adminId));
-  if (data.length === 0) return;
-  await db.notification.createMany({ data, skipDuplicates: true });
-  await emailCopies(data);
-}
-
-/** Where a notice leads in the staff portal. */
-const noticePath = (notice: Notice) => `/admin/applications/${notice.applicationId}${notice.type === "staff.customer_message" ? "/messages" : ""}`;
-
-/**
- * Email copies for staff who asked for them (notification preferences). The copy carries
- * the notice's title and its service and reference only, and shares its dedupe key, so a
- * re-run never emails twice.
- */
-async function emailCopies(notices: Notice[]): Promise<void> {
-  const db = getDb();
-  const emails = [];
-  for (const [type, group] of Map.groupBy(notices, (n) => n.type)) {
-    const topic = STAFF_TOPIC_FOR_NOTICE[type];
-    if (!topic) continue;
-    const wanting = await staffWantingEmail([...new Set(group.map((n) => n.adminId))], topic);
-    if (wanting.size === 0) continue;
-    const addresses = new Map(
-      (await db.adminUser.findMany({ where: { id: { in: [...wanting] } }, select: { id: true, email: true } })).map((a) => [a.id, a.email]),
-    );
-    for (const notice of group) {
-      const to = addresses.get(notice.adminId);
-      if (!to) continue;
-      emails.push({
-        template: "staff.notice" as const,
-        to,
-        dedupeKey: `${notice.dedupeKey}:email`,
-        payload: { title: notice.title, body: notice.body, path: noticePath(notice) },
-      });
-    }
-  }
-  await enqueueEmails(db, emails);
-}
 
 async function applicationLabel(applicationId: string) {
   return getDb().registrationApplication.findUnique({
@@ -190,8 +138,40 @@ async function newSubmission(event: StoredEvent<"application.submitted">): Promi
   );
 }
 
+const dateOnly = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "Africa/Lagos" });
+
+/** Filed with an agency: the applicant sees it on their dashboard, with the expected date when staff gave one. */
+async function withAuthority(event: StoredEvent<"application.waiting_changed">): Promise<void> {
+  const { waitingOn, authority, expectedAt, changed } = event.payload;
+  if (waitingOn !== "AUTHORITY" || !event.applicationId) return;
+  const db = getDb();
+  const app = await db.registrationApplication.findUnique({
+    where: { id: event.applicationId },
+    select: { reference: true, apiClientId: true, service: { select: { name: true } }, applicant: { select: { id: true, deletedAt: true } } },
+  });
+  if (!app?.applicant || app.applicant.deletedAt || app.apiClientId) return;
+  const who = authority?.trim() || "the agency";
+  const when = expectedAt ? ` We expect to hear back by ${dateOnly.format(new Date(expectedAt))}.` : " We will update you as soon as they respond.";
+  await db.notification.createMany({
+    data: [
+      {
+        userId: app.applicant.id,
+        applicationId: event.applicationId,
+        dedupeKey: `${event.id}:customer`,
+        type: "application.with_authority",
+        title: changed ? `Filed with ${who}` : `Update on your filing with ${who}`,
+        body: `${app.service.name}, ${app.reference}: now with ${who}.${when}`,
+      },
+    ],
+    skipDuplicates: true,
+  });
+}
+
+/** Every application event can open or close follow-ups. */
+const followUps = (event: StoredEvent) => reassessForEvent(event);
+
 export const EVENT_HANDLERS: HandlerRegistry = {
-  "application.submitted": [newSubmission, (event) => notifyApplicantOnWhatsApp(event).then(() => undefined)],
+  "application.submitted": [newSubmission, (event) => notifyApplicantOnWhatsApp(event).then(() => undefined), followUps],
   "application.assigned": [
     async (event) => {
       if (!event.applicationId) return;
@@ -218,11 +198,14 @@ export const EVENT_HANDLERS: HandlerRegistry = {
       }
       await notifyStaff(notices);
     },
+    followUps,
   ],
-  "conversation.message_created": [messageCreated],
+  "conversation.message_created": [messageCreated, (event) => (event.payload.internal ? Promise.resolve() : followUps(event))],
+  "application.waiting_changed": [withAuthority, followUps],
   "application.resubmitted": [
     (event) => notifyApplicantOnWhatsApp(event).then(() => undefined),
     (event) => tellAssignee(event, (where) => ({ type: "staff.resubmitted", title: "Corrections received", body: `${where}: the applicant sent their corrections.` })),
+    followUps,
   ],
   "application.status_changed": [
     (event) => notifyApplicantOnWhatsApp(event).then(() => undefined),
@@ -232,6 +215,7 @@ export const EVENT_HANDLERS: HandlerRegistry = {
         title: event.actorType === "ADMIN" ? `Status changed to ${STATUS_META[event.payload.to].label}` : `The applicant ${event.payload.to === "CANCELLED" ? "cancelled" : "updated"} their application`,
         body: `${where}: ${STATUS_META[event.payload.from].label} → ${STATUS_META[event.payload.to].label}.`,
       })),
+    followUps,
   ],
 };
 

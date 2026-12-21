@@ -278,7 +278,21 @@ attempts and timestamps (`sentAt`, `deliveredAt`, `readAt`, `failedAt`), `dedupe
 REJECTED | ACTIVE | ARCHIVED`; one `ACTIVE` per purpose, partial unique index), `body` (named variables), Meta's id,
 status and rejection reason, `updatedById?`. Added by `20261222000000_whatsapp` (additive; rollback in its header).
 
-**RateLimitBucket**: `key` (PK, e.g. `login:ip:<hash>`), `windowStart`, `count`. Updated with an atomic upsert and purged periodically.
+**FollowUpTask**: `applicationId`, `kind`, `status` (`PENDING | IN_PROGRESS | WAITING_FOR_CUSTOMER |
+WAITING_FOR_EXTERNAL_PARTY | OVERDUE | COMPLETED | CANCELLED`), `priority`, `reason`, `assignedAdminId?` (the owner),
+`createdById?`, `sourceEventId?`, `startedAt` (unique with application and kind), `dueAt`, `nextCheckAt?`, `lockedAt?`,
+`escalationLevel` (0 to 3, CHECK), `attempts`, `lastReminderAt?`, `acknowledgedAt/ById?`, `completedAt/ById?`,
+`resolution?` (closed rows must have `completedAt`, CHECK). One open automatic follow-up per application and kind
+(partial unique index). **FollowUpAttempt**: each reminder or notice: `channel`, `audience`, `outcome`, `level`,
+`recipientAdminId?`, `dedupeKey` (unique). **Escalation**: `taskId` + `level` (unique), `reason`, `trigger`,
+`recipients`, acknowledged and resolved times. **SlaPolicy**: timings per kind for all services (`serviceId` null) or
+one (partial unique indexes), with CHECKs on the values. **BusinessCalendar** (one row, `default`): work days and
+opening, closing and quiet minutes (CHECK). **BusinessHoliday**: `date`, `name`, `recurring` (recurring ones stored
+in year 2000). **WaitingPeriod**: `applicationId`, `party` (`STAFF | CUSTOMER | AUTHORITY`), `startedAt`, `endedAt?`;
+one open period per application (partial unique index). `RegistrationApplication` gains `authorityName?` and
+`authorityExpectedAt?`. Added by `20261223000000_follow_ups` (additive, with a backfill of open waiting periods;
+rollback in its header).
+: `key` (PK, e.g. `login:ip:<hash>`), `windowStart`, `count`. Updated with an atomic upsert and purged periodically.
 
 ## 7. Privacy (NDPA)
 

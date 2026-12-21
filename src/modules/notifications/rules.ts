@@ -35,6 +35,9 @@ export const RULE_EVENTS = [
   "application.completed",
   "application.cancelled",
   "conversation.staff_replied",
+  "reminder.action_needed",
+  "reminder.reply",
+  "reminder.draft",
 ] as const;
 export type RuleEvent = (typeof RULE_EVENTS)[number];
 
@@ -140,6 +143,30 @@ export const NOTIFICATION_RULES: readonly RuleDefinition[] = [
     description: "Every resubmission after corrections, to the team mailbox.",
     defaultEnabled: true,
   },
+  {
+    event: "reminder.action_needed",
+    audience: "APPLICANT",
+    channel: "EMAIL",
+    label: "Reminder: action still needed",
+    description: "When the applicant has not acted on an action-needed request (timing in follow-up settings). Applicants can turn reminders off.",
+    defaultEnabled: true,
+  },
+  {
+    event: "reminder.reply",
+    audience: "APPLICANT",
+    channel: "EMAIL",
+    label: "Reminder: we are waiting for your reply",
+    description: "When our team asked something and the applicant has not answered.",
+    defaultEnabled: true,
+  },
+  {
+    event: "reminder.draft",
+    audience: "APPLICANT",
+    channel: "EMAIL",
+    label: "Reminder: unfinished application",
+    description: "When someone started on smegear.com and has not submitted.",
+    defaultEnabled: true,
+  },
   ...whatsappRules(),
 ];
 
@@ -155,6 +182,9 @@ function whatsappRules(): RuleDefinition[] {
     ["application.completed", "Registration completed", "When the registration is complete.", true],
     ["application.cancelled", "Application cancelled", "When an application is cancelled.", false],
     ["conversation.staff_replied", "New message from our team", "That a reply is waiting (never the text), unless the reply itself went on WhatsApp.", true],
+    ["reminder.action_needed", "Reminder: action still needed", "The follow-up reminder, as a WhatsApp template.", true],
+    ["reminder.reply", "Reminder: we are waiting for your reply", "The follow-up reminder, as a WhatsApp template.", true],
+    ["reminder.draft", "Reminder: unfinished application", "The follow-up reminder, as a WhatsApp template.", false],
   ];
   return rules.map(([event, label, description, defaultEnabled]) => ({ event, audience: "APPLICANT", channel: "WHATSAPP", label, description, defaultEnabled }));
 }
@@ -176,6 +206,12 @@ export const CUSTOMER_TOPICS = [
     description: "An email when we reply to your message. The reply itself stays in your account.",
     defaultEnabled: true,
   },
+  {
+    topic: "reminders",
+    label: "Reminders",
+    description: "A reminder when your application is waiting for you, or when you have not finished one you started.",
+    defaultEnabled: true,
+  },
 ] as const satisfies readonly TopicDefinition[];
 
 /**
@@ -192,6 +228,8 @@ export const STAFF_TOPICS = [
     defaultEnabled: false,
   },
   { topic: "new_submission", label: "Every new application", description: "For managers who want to see everything that comes in.", defaultEnabled: false },
+  { topic: "follow_ups", label: "My follow-ups are due", description: "When work on my applications is due or the applicant has gone quiet.", defaultEnabled: false },
+  { topic: "escalations", label: "Overdue work escalated to me", description: "For admins and super admins: applications overdue at their level.", defaultEnabled: true },
 ] as const satisfies readonly TopicDefinition[];
 
 export type CustomerTopic = (typeof CUSTOMER_TOPICS)[number]["topic"];
@@ -205,4 +243,6 @@ export const STAFF_TOPIC_FOR_NOTICE: Record<string, StaffTopic> = {
   "staff.resubmitted": "updates",
   "staff.status_changed": "updates",
   "staff.new_submission": "new_submission",
+  "staff.follow_up": "follow_ups",
+  "staff.escalation": "escalations",
 };

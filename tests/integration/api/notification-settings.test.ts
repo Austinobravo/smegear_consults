@@ -131,7 +131,7 @@ describe("personal preferences", () => {
 
     asCustomer(app.user.id);
     const defaults = await call(customerPrefsGet);
-    expect(defaults.body!.data).toEqual([expect.objectContaining({ topic: "message_replies", enabled: true })]);
+    expect(defaults.body!.data).toEqual([expect.objectContaining({ topic: "message_replies", enabled: true }), expect.objectContaining({ topic: "reminders", enabled: true })]);
     expect((await call(customerPrefsPut, { method: "PUT", json: { changes: [{ topic: "assigned", enabled: true }] } })).status).toBe(422);
     expect((await call(customerPrefsPut, { method: "PUT", json: { changes: [{ topic: "message_replies", enabled: false }] } })).body!.data[0].enabled).toBe(false);
     await call(customerMessagesPost, { method: "POST", params: { id: app.id }, json: { body: "Question" } });
@@ -168,6 +168,8 @@ describe("personal preferences", () => {
       ["customer_message", false],
       ["updates", false],
       ["new_submission", false],
+      ["follow_ups", false],
+      ["escalations", true],
     ]);
     expect((await call(staffPrefsPut, { method: "PUT", json: { changes: [{ topic: "message_replies", enabled: true }] } })).status).toBe(422);
     await call(staffPrefsPut, { method: "PUT", json: { changes: [{ topic: "assigned", enabled: true }, { topic: "customer_message", enabled: true }] } });

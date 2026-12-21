@@ -21,6 +21,7 @@ const SAMPLES: Record<TemplateName, unknown> = {
   "application.rejected": { ...base, reason: "The proposed name is already registered." },
   "application.created_by_staff": base,
   "conversation.staff_replied": { name: base.name, reference: base.reference, serviceName: base.serviceName, applicationId: "0193a5b2-7c1d-7e2f-8a3b-4c5d6e7f8091" },
+  "application.reminder": { name: base.name, reference: base.reference, serviceName: base.serviceName, applicationId: "0193a5b2-7c1d-7e2f-8a3b-4c5d6e7f8091", reason: "draft", attempt: 1 },
   "staff.notice": { title: `New message from the applicant`, body: `CAC company registration, ${base.reference}`, path: "/admin/applications/0193a5b2-7c1d-7e2f-8a3b-4c5d6e7f8091/messages" },
   "staff.new_submission": { reference: base.reference, serviceName: base.serviceName, channel: "partner" },
   "privacy.deletion_requested": { name: base.name, reference: base.reference },

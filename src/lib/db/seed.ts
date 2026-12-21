@@ -1,5 +1,6 @@
 import type { PrismaClient } from "@/generated/prisma/client";
 
+import { NIGERIAN_FIXED_HOLIDAYS } from "@/modules/follow-ups/calendar";
 import { DEFAULT_TEMPLATES } from "@/modules/whatsapp/template-rules";
 
 import { buildSeedData } from "./seed-data";
@@ -85,6 +86,16 @@ export async function applySeed(prisma: PrismaClient) {
       data: DEFAULT_TEMPLATES.filter((t) => !covered.has(t.purpose)).map((t) => ({ purpose: t.purpose, name: t.name, language: "en", category: "UTILITY" as const, body: t.body })),
       skipDuplicates: true,
     });
+
+    // Nigeria's fixed-date public holidays, once (an empty table), so one an admin removed
+    // stays removed. Good Friday and Easter Monday are computed; Eid and Maulud dates are
+    // declared each year, so admins add them.
+    if ((await tx.businessHoliday.count()) === 0) {
+      await tx.businessHoliday.createMany({
+        data: NIGERIAN_FIXED_HOLIDAYS.map((h) => ({ date: new Date(`2000-${h.monthDay}T00:00:00Z`), name: h.name, recurring: true })),
+        skipDuplicates: true,
+      });
+    }
   }, SEED_TRANSACTION);
 
   return {

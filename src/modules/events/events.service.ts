@@ -2,7 +2,7 @@ import "server-only";
 
 import { randomUUID } from "node:crypto";
 
-import type { ActorType, ApplicationStatus, Prisma } from "@/generated/prisma/client";
+import type { ActorType, ApplicationStatus, Prisma, WaitingOn } from "@/generated/prisma/client";
 import { getDb } from "@/lib/db/client";
 import { log } from "@/lib/log";
 import { recordAudit } from "@/modules/audit/audit.service";
@@ -28,6 +28,8 @@ export type EventPayloads = {
   "application.assigned": { reference: string; adminId: string | null; previousAdminId: string | null; reason: AssignmentReason };
   /** Ids only: the text stays encrypted in the conversation. */
   "conversation.message_created": { reference: string; messageId: string; author: "CUSTOMER" | "STAFF"; internal: boolean };
+  /** Staff marked it as filed with an agency (name and expected date are not personal data), or back from one. */
+  "application.waiting_changed": { reference: string; waitingOn: WaitingOn; authority: string | null; expectedAt: string | null; changed: boolean };
 };
 export type EventType = keyof EventPayloads;
 

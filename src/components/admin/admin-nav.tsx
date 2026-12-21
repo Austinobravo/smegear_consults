@@ -1,6 +1,6 @@
 "use client";
 
-import { BellRing, FileLock2, FilePlus2, FileStack, KeyRound, LayoutDashboard, MailCheck, MessageCircle, MessagesSquare, ScrollText, UserCog, Users } from "lucide-react";
+import { BellRing, CalendarClock, FileLock2, FilePlus2, FileStack, KeyRound, LayoutDashboard, MailCheck, ListChecks, MessageCircle, MessagesSquare, ScrollText, UserCog, Users } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
@@ -21,6 +21,8 @@ const ICONS = {
   deliveries: MailCheck,
   settings: BellRing,
   whatsapp: MessageCircle,
+  followups: ListChecks,
+  calendar: CalendarClock,
 } as const;
 
 /** The most specific item matching the path is the current one. */

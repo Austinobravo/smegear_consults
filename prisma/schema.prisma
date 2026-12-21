@@ -124,6 +124,41 @@ enum WaitingOn {
   AUTHORITY
 }
 
+/// What a follow-up watches for (src/modules/follow-ups/kinds.ts).
+enum FollowUpKind {
+  UNASSIGNED
+  REVIEW_PENDING
+  UNANSWERED_MESSAGE
+  APPLICATION_IDLE
+  CUSTOMER_ACTION
+  CUSTOMER_REPLY
+  DRAFT_INACTIVE
+  AUTHORITY_CHECK
+  MANUAL
+}
+
+enum FollowUpStatus {
+  PENDING
+  IN_PROGRESS
+  WAITING_FOR_CUSTOMER
+  WAITING_FOR_EXTERNAL_PARTY
+  OVERDUE
+  COMPLETED
+  CANCELLED
+}
+
+enum FollowUpChannel {
+  IN_APP
+  EMAIL
+  WHATSAPP
+}
+
+enum FollowUpAudience {
+  CUSTOMER
+  STAFF
+  MANAGEMENT
+}
+
 enum ConversationStatus {
   OPEN
   RESOLVED
@@ -355,6 +390,15 @@ model AdminUser {
   notificationPrefs     NotificationPreference[]
   rulesEdited           NotificationRule[]          @relation("NotificationRuleEditor")
   whatsAppTemplates     WhatsAppTemplate[]          @relation("WhatsAppTemplateEditor")
+  followUpsOwned        FollowUpTask[]              @relation("FollowUpOwner")
+  followUpsCreated      FollowUpTask[]              @relation("FollowUpCreator")
+  followUpsCompleted    FollowUpTask[]              @relation("FollowUpCompleter")
+  followUpsAcknowledged FollowUpTask[]              @relation("FollowUpAcknowledger")
+  followUpAttempts      FollowUpAttempt[]
+  escalationsAcked      Escalation[]                @relation("EscalationAcknowledger")
+  slaPoliciesEdited     SlaPolicy[]
+  calendarEdited        BusinessCalendar[]
+  holidaysAdded         BusinessHoliday[]
   uploads               Upload[]
   documentsReviewed     RegistrationDocument[]      @relation("DocumentReviewedBy")
   documentsIssued       RegistrationDocument[]      @relation("DocumentIssuedBy")
@@ -578,6 +622,7 @@ model RegistrationService {
 
   versions     ServiceDefinitionVersion[]
   applications RegistrationApplication[]
+  slaPolicies  SlaPolicy[]
 
   @@map("registration_services")
 }
@@ -623,20 +668,23 @@ model RegistrationApplication {
   /// cleared once a decision makes corrections impossible (approved, rejected, completed, cancelled)
   submittedData String?
 
-  submittedAt        DateTime?
-  decidedAt          DateTime?
-  completedAt        DateTime?
+  submittedAt         DateTime?
+  decidedAt           DateTime?
+  completedAt         DateTime?
   /// The number the agency assigned (BN, RC, IT, …), recorded by staff on completion.
-  registrationNumber String?
+  registrationNumber  String?
   /// The staff member responsible; null means it is in the unassigned queue.
-  assignedAdminId    String?
-  assignedAt         DateTime?
+  assignedAdminId     String?
+  assignedAt          DateTime?
   /// Set from the status on every change (see src/modules/events/waiting-on.ts).
-  waitingOn          WaitingOn @default(NONE)
-  waitingOnSince     DateTime?
-  deletedAt          DateTime?
-  createdAt          DateTime  @default(now())
-  updatedAt          DateTime  @updatedAt
+  waitingOn           WaitingOn @default(NONE)
+  waitingOnSince      DateTime?
+  /// While waiting on an agency: which one, and when staff expect to hear back (optional).
+  authorityName       String?
+  authorityExpectedAt DateTime?
+  deletedAt           DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
 
   service           RegistrationService      @relation(fields: [serviceId], references: [id], onDelete: Restrict)
   definitionVersion ServiceDefinitionVersion @relation(fields: [definitionVersionId], references: [id], onDelete: Restrict)
@@ -648,6 +696,9 @@ model RegistrationApplication {
   conversation      Conversation?
   events            DomainEvent[]
   whatsAppMessages  WhatsAppMessage[]
+  followUps         FollowUpTask[]
+  escalations       Escalation[]
+  waitingPeriods    WaitingPeriod[]
 
   guestApplicant     GuestApplicant?
   businessDetail     BusinessDetail?
@@ -1580,4 +1631,179 @@ model DataSubjectRequest {
 
   @@index([status, createdAt])
   @@map("data_subject_requests")
+}
+
+// ─── Follow-ups, SLAs and escalations ───────────────────────────────────────
+
+/// One piece of follow-up work on an application. Automatic kinds open and close
+/// themselves from the application's state; at most one is active per application and
+/// kind (partial unique index), and one per episode (`startedAt`) ever.
+model FollowUpTask {
+  id               String               @id @default(uuid(7))
+  applicationId    String
+  kind             FollowUpKind
+  status           FollowUpStatus       @default(PENDING)
+  priority         ConversationPriority @default(NORMAL)
+  /// Plain words for staff, never personal data.
+  reason           String
+  /// The owner (level 1). Follows the application's assignee, except manual tasks.
+  assignedAdminId  String?
+  createdById      String?
+  /// The domain event that opened it, when one did (events are purged, so no foreign key).
+  sourceEventId    String?
+  /// When the situation began: the clock start, and with `kind` the episode.
+  startedAt        DateTime
+  dueAt            DateTime
+  /// When the engine looks at it next; null once closed or with nothing more to do.
+  nextCheckAt      DateTime?
+  /// 0 not yet due; 1 owner reminded; 2 admins; 3 super admins.
+  escalationLevel  Int                  @default(0)
+  /// Reminders sent to the customer.
+  attempts         Int                  @default(0)
+  lastReminderAt   DateTime?
+  acknowledgedAt   DateTime?
+  acknowledgedById String?
+  lockedAt         DateTime?
+  completedAt      DateTime?
+  completedById    String?
+  resolution       String?
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+
+  application    RegistrationApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  assignedAdmin  AdminUser?              @relation("FollowUpOwner", fields: [assignedAdminId], references: [id], onDelete: SetNull)
+  createdBy      AdminUser?              @relation("FollowUpCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  completedBy    AdminUser?              @relation("FollowUpCompleter", fields: [completedById], references: [id], onDelete: SetNull)
+  acknowledgedBy AdminUser?              @relation("FollowUpAcknowledger", fields: [acknowledgedById], references: [id], onDelete: SetNull)
+  attemptsLog    FollowUpAttempt[]
+  escalations    Escalation[]
+
+  @@unique([applicationId, kind, startedAt])
+  @@index([nextCheckAt])
+  @@index([assignedAdminId, status, dueAt])
+  @@index([status, dueAt])
+  @@index([applicationId, status])
+  @@map("follow_up_tasks")
+}
+
+/// Every reminder or alert a follow-up produced, including those deliberately not sent.
+model FollowUpAttempt {
+  id               String           @id @default(uuid(7))
+  taskId           String
+  channel          FollowUpChannel
+  audience         FollowUpAudience
+  recipientAdminId String?
+  /// queued, or why not (rule_off, preference_off, not_connected, no_contact, no_recipient).
+  outcome          String
+  level            Int              @default(0)
+  dedupeKey        String           @unique
+  createdAt        DateTime         @default(now())
+
+  task      FollowUpTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  recipient AdminUser?   @relation(fields: [recipientAdminId], references: [id], onDelete: SetNull)
+
+  @@index([taskId, createdAt])
+  @@map("follow_up_attempts")
+}
+
+/// A follow-up raised to a level: reason, trigger, acknowledgement and resolution.
+model Escalation {
+  id               String    @id @default(uuid(7))
+  taskId           String
+  applicationId    String
+  /// 1 owner, 2 admins, 3 super admins.
+  level            Int
+  reason           String
+  trigger          String
+  recipients       Int       @default(0)
+  acknowledgedAt   DateTime?
+  acknowledgedById String?
+  resolvedAt       DateTime?
+  resolution       String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  task           FollowUpTask            @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  application    RegistrationApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+  acknowledgedBy AdminUser?              @relation("EscalationAcknowledger", fields: [acknowledgedById], references: [id], onDelete: SetNull)
+
+  @@unique([taskId, level])
+  @@index([level, acknowledgedAt, resolvedAt])
+  @@index([applicationId, createdAt])
+  @@map("escalations")
+}
+
+/// An admin's change to a follow-up's timing, for all services (serviceId null) or one.
+/// Kinds without a row use the defaults in src/modules/follow-ups/kinds.ts.
+model SlaPolicy {
+  id                   String       @id @default(uuid(7))
+  kind                 FollowUpKind
+  serviceId            String?
+  enabled              Boolean
+  firstAfterMinutes    Int
+  repeatAfterMinutes   Int?
+  maxReminders         Int
+  escalateAfterMinutes Int?
+  updatedById          String?
+  createdAt            DateTime     @default(now())
+  updatedAt            DateTime     @updatedAt
+
+  service   RegistrationService? @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+  updatedBy AdminUser?           @relation(fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@map("sla_policies")
+}
+
+/// Working hours (Africa/Lagos, which has no daylight saving) and quiet hours for customer
+/// reminders. One row, id "default"; missing means the defaults.
+model BusinessCalendar {
+  id               String   @id
+  /// ISO weekdays, 1 Monday … 7 Sunday.
+  workDays         Int[]
+  /// Minutes after midnight, Lagos time.
+  openMinute       Int
+  closeMinute      Int
+  quietStartMinute Int
+  quietEndMinute   Int
+  updatedById      String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  updatedBy AdminUser? @relation(fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@map("business_calendars")
+}
+
+/// A day off. Recurring holidays repeat on the same month and day every year (the year
+/// stored is ignored); Good Friday and Easter Monday are computed.
+model BusinessHoliday {
+  id        String   @id @default(uuid(7))
+  date      DateTime @db.Date
+  name      String
+  recurring Boolean  @default(false)
+  addedById String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  addedBy AdminUser? @relation(fields: [addedById], references: [id], onDelete: SetNull)
+
+  @@unique([date, recurring])
+  @@map("business_holidays")
+}
+
+/// Whose move it was, and for how long: separate clocks for staff, the customer and agencies.
+model WaitingPeriod {
+  id            String    @id @default(uuid(7))
+  applicationId String
+  party         WaitingOn
+  startedAt     DateTime
+  endedAt       DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  application RegistrationApplication @relation(fields: [applicationId], references: [id], onDelete: Cascade)
+
+  @@index([applicationId, startedAt])
+  @@index([party, endedAt])
+  @@map("waiting_periods")
 }

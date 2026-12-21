@@ -415,4 +415,34 @@ describe("database constraints", () => {
     );
     await db.query(`INSERT INTO whatsapp_templates (id, purpose, name, body, status, "updatedAt") VALUES ($1, 'test.purpose', 'three', 'Hi there', 'APPROVED', now())`, [id()]);
   });
+
+  it("keeps one open follow-up per situation, closed ones complete, levels bounded and one open waiting period", async () => {
+    const { applicationId } = await insertApplication(await insertUser());
+    const task = (kind: string, status = "PENDING", extra = "") =>
+      `INSERT INTO follow_up_tasks (id, "applicationId", kind, status, reason, "startedAt", "dueAt", "updatedAt"${extra ? `, ${extra.split("=")[0]}` : ""})
+       VALUES ($1, $2, '${kind}', '${status}', 'r', now() - interval '${++seq} seconds', now(), now()${extra ? `, ${extra.split("=")[1]}` : ""})`;
+    await db.query(task("UNASSIGNED"), [id(), applicationId]);
+    await expectRejected(task("UNASSIGNED"), [id(), applicationId], /follow_up_tasks_active_kind_key/);
+    // Manual ones may be many; a closed one needs its completion time.
+    await db.query(task("MANUAL"), [id(), applicationId]);
+    await db.query(task("MANUAL"), [id(), applicationId]);
+    await expectRejected(task("REVIEW_PENDING", "COMPLETED"), [id(), applicationId], /follow_up_tasks_closed_check/);
+    await db.query(task("REVIEW_PENDING", "COMPLETED", `"completedAt"=now()`), [id(), applicationId]);
+    await expectRejected(task("CUSTOMER_ACTION", "PENDING", `"escalationLevel"=4`), [id(), applicationId], /follow_up_tasks_level_check/);
+
+    await expectRejected(`INSERT INTO sla_policies (id, kind, enabled, "firstAfterMinutes", "maxReminders", "updatedAt") VALUES ($1, 'UNASSIGNED', true, 0, 0, now())`, [id()], /sla_policies_values_check/);
+    await db.query(`INSERT INTO sla_policies (id, kind, enabled, "firstAfterMinutes", "maxReminders", "updatedAt") VALUES ($1, 'UNASSIGNED', true, 30, 0, now())`, [id()]);
+    await expectRejected(`INSERT INTO sla_policies (id, kind, enabled, "firstAfterMinutes", "maxReminders", "updatedAt") VALUES ($1, 'UNASSIGNED', true, 60, 0, now())`, [id()], /sla_policies_default_kind_key/);
+
+    await expectRejected(
+      `INSERT INTO business_calendars (id, "workDays", "openMinute", "closeMinute", "quietStartMinute", "quietEndMinute", "updatedAt") VALUES ('x', ARRAY[1,8], 480, 1020, 1200, 480, now())`,
+      [],
+      /business_calendars_hours_check/,
+    );
+
+    await db.query(`DELETE FROM waiting_periods WHERE "applicationId" = $1`, [applicationId]);
+    await db.query(`INSERT INTO waiting_periods (id, "applicationId", party, "startedAt", "updatedAt") VALUES ($1, $2, 'STAFF', now(), now())`, [id(), applicationId]);
+    await expectRejected(`INSERT INTO waiting_periods (id, "applicationId", party, "startedAt", "updatedAt") VALUES ($1, $2, 'CUSTOMER', now(), now())`, [id(), applicationId], /waiting_periods_open_key/);
+    await expectRejected(`INSERT INTO waiting_periods (id, "applicationId", party, "startedAt", "endedAt", "updatedAt") VALUES ($1, $2, 'NONE', now(), now(), now())`, [id(), applicationId], /waiting_periods_party_check/);
+  });
 });

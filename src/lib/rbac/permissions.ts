@@ -26,6 +26,8 @@ export const PERMISSIONS = {
   "notifications.manage": "View email delivery and retry failed emails",
   "notifications.settings": "Choose which events email applicants and the team mailbox",
   "privacy.manage": "Handle customers' data deletion requests",
+  "followups.manage": "See every follow-up, receive escalations of overdue work and acknowledge them",
+  "followups.settings": "Change follow-up timings, reminders and the business calendar",
 } as const;
 
 export type Permission = keyof typeof PERMISSIONS;

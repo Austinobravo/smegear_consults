@@ -36,14 +36,22 @@ export function whatsappPurposeFor(event: StoredEvent): string | null {
   }
 }
 
-/** Queues the template for an applicant update, when every condition holds. */
-export async function notifyApplicantOnWhatsApp(event: StoredEvent, purpose: string | null = whatsappPurposeFor(event), dedupeKey = `${event.id}:whatsapp`): Promise<boolean> {
-  if (!purpose || !isTemplatePurpose(purpose) || !event.applicationId) return false;
-  if (!checkWhatsAppConfig(getEnv()).ready) return false;
+/** Why a WhatsApp copy was or was not queued. */
+export type ApplicantWhatsAppOutcome = "queued" | "not_configured" | "rule_off" | "not_eligible" | "not_connected" | "no_purpose";
+
+/**
+ * Queues a template for an application's applicant, when every condition holds: WhatsApp
+ * ready, the rule (`ruleEvent`, by default the purpose) on, a smegear.com account holder
+ * (never a partner's or guest applicant) with a connected number. One per dedupe key.
+ */
+export async function queueApplicantWhatsApp(input: { applicationId: string; purpose: string; ruleEvent?: string; dedupeKey: string }): Promise<ApplicantWhatsAppOutcome> {
+  const { applicationId, purpose, dedupeKey } = input;
+  if (!isTemplatePurpose(purpose)) return "no_purpose";
+  if (!checkWhatsAppConfig(getEnv()).ready) return "not_configured";
   const db = getDb();
-  if (!(await loadRules(db)).allows(purpose, "APPLICANT", "WHATSAPP")) return false;
+  if (!(await loadRules(db)).allows(input.ruleEvent ?? purpose, "APPLICANT", "WHATSAPP")) return "rule_off";
   const app = await db.registrationApplication.findUnique({
-    where: { id: event.applicationId },
+    where: { id: applicationId },
     select: {
       id: true,
       reference: true,
@@ -53,9 +61,9 @@ export async function notifyApplicantOnWhatsApp(event: StoredEvent, purpose: str
       applicant: { select: { fullName: true, deletedAt: true, whatsAppContact: { select: { id: true, userId: true, verifiedAt: true, optedOutAt: true } } } },
     },
   });
-  if (!app || app.deletedAt || app.apiClientId || !app.applicant || app.applicant.deletedAt) return false;
+  if (!app || app.deletedAt || app.apiClientId || !app.applicant || app.applicant.deletedAt) return "not_eligible";
   const contact = app.applicant.whatsAppContact;
-  if (!contact || !isConnected(contact)) return false;
+  if (!contact || !isConnected(contact)) return "not_connected";
   await queueTemplateMessage(db, {
     contactId: contact.id,
     applicationId: app.id,
@@ -63,5 +71,11 @@ export async function notifyApplicantOnWhatsApp(event: StoredEvent, purpose: str
     values: { customerName: app.applicant.fullName || "there", serviceName: app.service.name, applicationReference: app.reference },
     dedupeKey,
   });
-  return true;
+  return "queued";
+}
+
+/** Queues the template for an applicant update, when every condition holds. */
+export async function notifyApplicantOnWhatsApp(event: StoredEvent, purpose: string | null = whatsappPurposeFor(event), dedupeKey = `${event.id}:whatsapp`): Promise<boolean> {
+  if (!purpose || !event.applicationId) return false;
+  return (await queueApplicantWhatsApp({ applicationId: event.applicationId, purpose, dedupeKey })) === "queued";
 }

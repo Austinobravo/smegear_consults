@@ -75,7 +75,8 @@ test.describe("staff portal", () => {
     // New submissions start in the unassigned queue; the staff member takes it on.
     const responsibility = page.locator("section, div").filter({ has: page.getByRole("heading", { name: "Responsibility" }) }).last();
     await expect(responsibility.getByText("Unassigned", { exact: true })).toBeVisible();
-    await expect(responsibility.getByRole("definition").filter({ hasText: /^Our team/ })).toBeVisible();
+    // "Waiting on: Our team" (not the "Time so far" clocks, which also start with our team).
+    await expect(responsibility.getByRole("definition").filter({ hasText: /^Our team/, hasNotText: "·" })).toBeVisible();
     await page.getByRole("button", { name: "Assign to me" }).click();
     await expect(page.getByText("Assigned to you").first()).toBeVisible(SLOW);
     await expect(page.getByRole("combobox", { name: "Assign to" })).toHaveValue(/[0-9a-f-]{36}/, SLOW);

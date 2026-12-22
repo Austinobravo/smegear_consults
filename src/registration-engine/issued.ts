@@ -69,6 +69,11 @@ export const ISSUED_OUTPUTS: Record<ServiceSlug, IssuedOutputs> = {
     numberExample: "NEPC/12345",
     documents: [{ type: "export_certificate", label: "Exporter's registration certificate" }, OTHER],
   },
+  "tin-registration": {
+    numberLabel: "TIN",
+    numberExample: "12345678-0001",
+    documents: [{ type: "tin_certificate", label: "TIN certificate or confirmation" }, OTHER],
+  },
 };
 
 export function issuedDocumentLabel(slug: ServiceSlug, type: string): string {

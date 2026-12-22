@@ -65,6 +65,15 @@ describe("retention purge", () => {
     });
     await t.prisma.rateLimitBucket.create({ data: { key: `old-${customer.userId}`, windowStart: old, count: 1, updatedAt: old } });
     await t.prisma.rateLimitBucket.create({ data: { key: `new-${customer.userId}`, windowStart: now, count: 1 } });
+    // Notices: read long ago go; read recently, or unread for less than a year, stay.
+    const notice = (readDaysAgo: number | null, createdDaysAgo: number) =>
+      t.prisma.notification.create({
+        data: { userId: customer.userId, type: "test", title: "t", body: "b", createdAt: new Date(now.getTime() - createdDaysAgo * DAY), readAt: readDaysAgo === null ? null : new Date(now.getTime() - readDaysAgo * DAY) },
+      });
+    const readLongAgo = await notice(200, 210);
+    const readRecently = await notice(10, 210);
+    const unreadOld = await notice(null, 400);
+    const unreadRecent = await notice(null, 300);
 
     const summary = await purgeExpiredRecords(now);
     expect(summary.customerSessions).toBeGreaterThanOrEqual(1);
@@ -78,6 +87,8 @@ describe("retention purge", () => {
     expect(await t.prisma.adminSession.findUnique({ where: { id: staleStaff.id } })).toBeNull();
     expect(await t.prisma.verificationToken.findUnique({ where: { id: usedToken.id } })).toBeNull();
     expect(await t.prisma.rateLimitBucket.findUnique({ where: { key: `old-${customer.userId}` } })).toBeNull();
+    const kept = (await t.prisma.notification.findMany({ where: { id: { in: [readLongAgo.id, readRecently.id, unreadOld.id, unreadRecent.id] } }, select: { id: true } })).map((n) => n.id);
+    expect(kept.sort()).toEqual([readRecently.id, unreadRecent.id].sort());
     expect(await t.prisma.rateLimitBucket.findUnique({ where: { key: `new-${customer.userId}` } })).not.toBeNull();
   });
 
@@ -87,5 +98,7 @@ describe("retention purge", () => {
     const allowed = await call(purgeRoute, { sameOrigin: false, headers: { authorization: `Bearer ${process.env.CRON_SECRET}` } });
     expect(allowed.status).toBe(200);
     expect(allowed.body!.data).toHaveProperty("customerSessions");
+    // The daily job also deletes delivered emails, handled events and webhooks past their retention.
+    expect(allowed.body!.data).toMatchObject({ outbox: expect.any(Number), events: expect.any(Number), webhookEvents: expect.any(Number), notices: expect.any(Number) });
   });
 });

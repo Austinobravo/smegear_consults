@@ -216,6 +216,7 @@ export const servicePhotos: Record<ServiceSlug, Photo> = {
   trademark: photos.brand,
   nafdac: photos.shopShelves,
   "export-license": photos.documents,
+  "tin-registration": photos.bookkeeping,
 };
 
 /** The scroll-scrubbed bento gallery on the home page; `feature` grows to fill the screen. */

@@ -9,6 +9,7 @@ import { log } from "@/lib/log";
 import type { RequestMeta } from "@/lib/security/request-meta";
 import { getDocumentStorage } from "@/lib/storage";
 import { getWhatsAppProvider, type WhatsAppProvider, WhatsAppProviderError } from "@/lib/whatsapp/provider";
+import { replaceableBy } from "@/lib/whatsapp/payload";
 import { recordAudit } from "@/modules/audit/audit.service";
 import { uuidv7 } from "@/modules/registrations/ids";
 
@@ -129,6 +130,11 @@ class Stop extends Error {
   }
 }
 
+/** Template purposes that announce an application's status. */
+const STATUS_PURPOSES: ReadonlySet<string> = new Set(
+  ["submitted", "resubmitted", "under_review", "action_required", "approved", "rejected", "completed", "cancelled"].map((s) => `application.${s}`),
+);
+
 const sendSelect = {
   id: true,
   kind: true,
@@ -136,6 +142,9 @@ const sendSelect = {
   content: true,
   nextAttemptAt: true,
   conversationMessageId: true,
+  applicationId: true,
+  createdAt: true,
+  application: { select: { applicantUserId: true } },
   contact: { select: { id: true, phone: true, userId: true, verifiedAt: true, optedOutAt: true, lastInboundAt: true, management: { select: { active: true, phoneVerifiedAt: true } } } },
   conversationMessage: {
     select: {
@@ -158,10 +167,27 @@ async function sendOne(provider: WhatsAppProvider, row: SendRow, now: Date): Pro
   if (row.purpose && isManagementPurpose(row.purpose)) {
     if (!contact.management?.active || !contact.management.phoneVerifiedAt) throw new Stop("CANCELLED", "not_connected");
   } else if (!system && (!contact.userId || !contact.verifiedAt)) throw new Stop("CANCELLED", "not_connected");
+  // About an application: only to its applicant's number. A number that moved to another account
+  // since this was queued (or a staff retry later) never carries one applicant's news to another.
+  else if (!system && row.application && row.application.applicantUserId !== contact.userId) throw new Stop("CANCELLED", "not_applicant");
   const to = toWaDigits(contactPhone(contact));
 
   if (row.kind === "TEMPLATE") {
     const db = getDb();
+    // A status update retried after a later one went out would tell the applicant something
+    // already out of date ("under review" after "approved"): it is dropped instead.
+    if (row.applicationId && row.purpose && STATUS_PURPOSES.has(row.purpose)) {
+      const newer = await db.whatsAppMessage.count({
+        where: {
+          applicationId: row.applicationId,
+          direction: "OUTBOUND",
+          purpose: { in: [...STATUS_PURPOSES] },
+          createdAt: { gt: row.createdAt },
+          status: { in: ["ACCEPTED", "SENT", "DELIVERED", "READ"] },
+        },
+      });
+      if (newer > 0) throw new Stop("CANCELLED", "outdated");
+    }
     const template = row.purpose ? await db.whatsAppTemplate.findFirst({ where: { purpose: row.purpose, status: "ACTIVE" }, select: { id: true, name: true, language: true, body: true } }) : null;
     if (!template) throw new Stop("FAILED", "template_unavailable");
     const values = decryptContent<TemplateValues>(row);
@@ -213,7 +239,7 @@ async function mirror(db: Client, conversationMessageId: string | null, data: { 
  * same row twice. A claim that went stale (the worker died mid-send) is not retried blindly:
  * the message may have gone, so it is marked failed for staff to retry if it did not.
  */
-export async function processWhatsAppOutbox({ limit = 25, now = new Date() }: { limit?: number; now?: Date } = {}): Promise<WhatsAppSummary> {
+export async function processWhatsAppOutbox({ limit = 25, now = new Date(), deadline }: { limit?: number; now?: Date; deadline?: number } = {}): Promise<WhatsAppSummary> {
   const summary: WhatsAppSummary = { claimed: 0, accepted: 0, retrying: 0, failed: 0, cancelled: 0 };
   const provider = getWhatsAppProvider();
   if (!provider) return { ...summary, skipped: "not_configured" };
@@ -237,6 +263,7 @@ export async function processWhatsAppOutbox({ limit = 25, now = new Date() }: { 
   });
 
   for (const candidate of candidates) {
+    if (deadline !== undefined && Date.now() > deadline) break;
     const { count } = await db.whatsAppMessage.updateMany({
       where: { id: candidate.id, status: "QUEUED", attempts: candidate.attempts },
       data: { status: "PROCESSING", lockedAt: now, attempts: { increment: 1 } },
@@ -244,7 +271,8 @@ export async function processWhatsAppOutbox({ limit = 25, now = new Date() }: { 
     if (count === 0) continue;
     summary.claimed++;
     const attempt = candidate.attempts + 1;
-    const row = await db.whatsAppMessage.findUniqueOrThrow({ where: { id: candidate.id }, select: sendSelect });
+    const row = await db.whatsAppMessage.findUnique({ where: { id: candidate.id }, select: sendSelect });
+    if (!row) continue;
     const mine = { id: candidate.id, status: "PROCESSING" as const };
 
     try {
@@ -253,7 +281,13 @@ export async function processWhatsAppOutbox({ limit = 25, now = new Date() }: { 
         where: mine,
         data: { status: "ACCEPTED", providerMessageId: sent.providerMessageId, templateId: sent.templateId, failureCode: null, lockedAt: null, nextAttemptAt: null },
       });
-      await mirror(db, row.conversationMessageId, { deliveryStatus: "ACCEPTED", providerMessageId: sent.providerMessageId, failureCode: null });
+      // Conditional: a fast "sent" status from the webhook may already have moved it on.
+      if (row.conversationMessageId) {
+        await db.conversationMessage.updateMany({
+          where: { id: row.conversationMessageId, OR: [{ deliveryStatus: null }, { deliveryStatus: { in: replaceableBy("ACCEPTED") } }] },
+          data: { deliveryStatus: "ACCEPTED", providerMessageId: sent.providerMessageId, failureCode: null },
+        });
+      }
       log.info("whatsapp.accepted", { whatsappMessageId: row.id, kind: row.kind, purpose: row.purpose, attempt });
       summary.accepted++;
     } catch (error) {
@@ -266,7 +300,10 @@ export async function processWhatsAppOutbox({ limit = 25, now = new Date() }: { 
         continue;
       }
       const failure = error instanceof WhatsAppProviderError ? error : new WhatsAppProviderError("unexpected_error", true);
-      const giveUp = !failure.retryable || attempt >= MAX_ATTEMPTS;
+      // After a timeout, or an answer we could not read, Meta may well have accepted the message:
+      // sending again could duplicate it, so it is marked failed for staff to check and retry.
+      const uncertain = failure.code === "timeout" || failure.code === "unexpected_response";
+      const giveUp = uncertain || !failure.retryable || attempt >= MAX_ATTEMPTS;
       const delay = RETRY_BACKOFF_MINUTES[Math.min(attempt - 1, RETRY_BACKOFF_MINUTES.length - 1)]!;
       // Meta's template errors mean the template itself was refused.
       const final: DeliveryStatus = failure.code === "template_error" ? "REJECTED" : "FAILED";

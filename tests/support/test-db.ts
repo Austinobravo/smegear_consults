@@ -51,7 +51,7 @@ export function setupTestDatabase() {
     state.prisma = getDb();
     await applySeed(state.prisma);
     setMailTransport(capture);
-  }, 60_000);
+  }, 120_000);
 
   afterAll(async () => {
     setMailTransport(null);

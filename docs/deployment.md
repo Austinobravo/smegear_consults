@@ -83,7 +83,7 @@ Run these in order. Commands that need the database read `DATABASE_URL` from the
 2. **Apply migrations:** `npm run db:migrate` (`prisma migrate deploy`; applies only committed migrations,
    never creates new ones). Check with `npm run db:status`.
 
-3. **Load reference data:** `npm run db:seed`. This creates the roles, permissions and the seven services.
+3. **Load reference data:** `npm run db:seed`. This creates the roles, permissions and the eight services.
    It creates **no accounts** and is safe to rerun after every release.
 
 4. **Build and start:** `npm ci && npm run build && npm start` (or push to your platform, which runs the
@@ -123,9 +123,11 @@ run repeatedly or late.
 | --- | --- | --- |
 | `/api/cron/process-outbox` | every 5 minutes | Sends queued emails and retries failures with backoff |
 | `/api/cron/cleanup-uploads` | hourly | Deletes expired, failed and removed files from Cloudinary |
-| `/api/cron/purge-expired` | daily | Deletes sessions, codes and links more than 30 days past expiry |
+| `/api/cron/purge-expired` | daily | Deletes sessions, codes and links more than 30 days past expiry, delivered emails, handled events and WhatsApp webhooks past retention, old notices, and old WhatsApp message contents |
 
-`process-outbox` also processes stored WhatsApp webhooks, sends queued WhatsApp messages, deletes old webhook rows and runs follow-ups (reminders and escalations). Follow-ups need no extra job, but they are only as punctual as this one: keep it at every 5 minutes.
+`process-outbox` also processes stored WhatsApp webhooks, sends queued WhatsApp messages, runs follow-ups (reminders and escalations) and management alerts and summaries. Follow-ups need no extra job, but they are only as punctual as this one: keep it at every 5 minutes.
+
+Each cron route declares `maxDuration = 60` (allowed on every Vercel plan). `process-outbox` starts no new work after 35 seconds and leaves the rest for the next run; each of its stages fails on its own (logged as `cron.stage_failed`, and the run shows as failed on the operations page's Health tab) without stopping the others. If the Health tab shows a job as late or "did not finish", check the scheduler first.
 
 Holidays: `npm run db:seed` adds the fixed Nigerian public holidays once; Good Friday and Easter Monday are computed. Add Eid, Maulud and any moved or declared days in `/admin/settings/follow-ups` when the government announces them.
 
@@ -306,7 +308,7 @@ previews, give the Preview environment its own Neon branch and its own `npm run 
 `npm run vercel-build` runs `scripts/deploy-db.ts`, then `next build`. On every **Production** build it:
 
 1. applies new migrations (`prisma migrate deploy`, over Neon's direct connection);
-2. syncs roles, permissions and the seven services (creates no accounts);
+2. syncs roles, permissions and the eight services (creates no accounts);
 3. sets `statement_timeout = 30s` on the database user (set `DB_STATEMENT_TIMEOUT` to change it, or `off`);
 4. creates the first super admin if `BOOTSTRAP_ADMIN_EMAIL` is set (13.6).
 

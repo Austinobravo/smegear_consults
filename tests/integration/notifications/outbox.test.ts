@@ -212,6 +212,25 @@ describe("outbox delivery", () => {
     expect(await row()).toMatchObject({ status: "SENT", attempts: 2 });
   });
 
+  it("gives up on an email that keeps killing its worker, instead of retrying it for ever", async () => {
+    await processOutbox({ limit: 500, now: minutes(1) });
+    const { to, row } = await queue();
+    const { id } = await row();
+    // The worker died mid-send on its last allowed attempt: taken over, then abandoned, not sent again.
+    await t.prisma.emailOutbox.update({ where: { id }, data: { status: "SENDING", lockedAt: new Date(), lockedBy: "dead-worker", attempts: MAX_ATTEMPTS } });
+    expect(await processOutbox({ now: minutes(STALE_CLAIM_MINUTES + 1) })).toMatchObject({ claimed: 1, dead: 1, sent: 0 });
+    expect(await row()).toMatchObject({ status: "DEAD", lastError: "INTERRUPTED" });
+    expect(t.outbox.filter((m) => m.to === to)).toHaveLength(0);
+  });
+
+  it("stops claiming when out of time and leaves the rest for the next run", async () => {
+    await processOutbox({ limit: 500, now: minutes(1) });
+    const queued = await Promise.all([queue(), queue()]);
+    expect(await processOutbox({ deadline: Date.now() - 1 })).toMatchObject({ claimed: 0 });
+    for (const q of queued) expect(await q.row()).toMatchObject({ status: "PENDING", attempts: 0 });
+    expect(await processOutbox({})).toMatchObject({ sent: 2 });
+  });
+
   it("purges old sent and abandoned emails", async () => {
     const sent = await queue();
     const dead = await queue();
@@ -228,6 +247,11 @@ describe("outbox delivery", () => {
     expect((await cronGet(new Request("http://localhost:3000/api/cron/process-outbox"))).status).toBe(401);
     const response = await cronGet(new Request("http://localhost:3000/api/cron/process-outbox", { headers: { authorization: `Bearer ${process.env.CRON_SECRET}` } }));
     expect(response.status).toBe(200);
-    expect((await response.json()).data).toMatchObject({ claimed: expect.any(Number), purged: expect.any(Number) });
+    // Old rows are purged by the daily job, not every five minutes.
+    const data = (await response.json()).data;
+    expect(data).toMatchObject({ claimed: expect.any(Number), events: expect.any(Object), whatsapp: expect.any(Object) });
+    expect(data).not.toHaveProperty("purged");
+    expect(data).not.toHaveProperty("failedStages");
+    expect(await t.prisma.jobRun.findUniqueOrThrow({ where: { name: "process-outbox" } })).toMatchObject({ lastOk: true, lastError: null });
   });
 });

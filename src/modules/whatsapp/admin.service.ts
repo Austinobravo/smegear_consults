@@ -167,6 +167,8 @@ export async function listUnmatched({ page, pageSize }: { page: number; pageSize
  * Files an unmatched message under an application, where it appears in the conversation as a
  * WhatsApp message. Staff decide this; the sender gains no access to anything. Audited.
  */
+const LINKED_PREFIX = "Filed from WhatsApp. The number is not confirmed as the applicant's: check before acting on it or passing it on.";
+
 export async function linkUnmatched(
   adminId: string,
   id: string,
@@ -184,13 +186,16 @@ export async function linkUnmatched(
     const { count } = await tx.whatsAppMessage.updateMany({ where: { id, applicationId: null, dismissedAt: null }, data: { applicationId: application.id, linkedAt: new Date() } });
     if (count === 0) return null;
     const conversation = await ensureConversation(tx, application.id);
-    // Authored by "the applicant" without naming an account: the number was never proven to be theirs.
+    // Filed as an internal note by the staff member who linked it: the number was never proven to
+    // be the applicant's, so the applicant sees it (and its file) only if staff pass it on. A message
+    // filed under the wrong reference, or a stranger's link or file, never appears in their thread.
+    // Meta's id stays on the WhatsApp row (notes carry no delivery details).
     const appended = await appendMessage(tx, {
       conversationId: conversation.id,
       channel: "WHATSAPP",
-      author: { type: "CUSTOMER", userId: null },
-      body: text,
-      providerMessageId: row.providerMessageId,
+      visibility: "INTERNAL",
+      author: { type: "STAFF", adminId },
+      body: `${LINKED_PREFIX}${text ? `\n\n${text}` : ""}`,
       hasAttachment: Boolean(row.uploadId),
     });
     await tx.whatsAppMessage.update({ where: { id }, data: { conversationMessageId: appended.id, content: null } });
@@ -203,7 +208,7 @@ export async function linkUnmatched(
       key: `message:${appended.id}`,
       applicationId: application.id,
       actor: { type: "ADMIN", id: adminId },
-      payload: { reference: application.reference, messageId: appended.id, author: "CUSTOMER", internal: false },
+      payload: { reference: application.reference, messageId: appended.id, author: "STAFF", internal: true },
       correlationId: context.requestId ?? null,
     });
     await recordAudit(

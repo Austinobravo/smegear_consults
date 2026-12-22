@@ -320,7 +320,7 @@ describe("services", () => {
   it("lists active services and returns a definition", async () => {
     asCustomer(await createCustomer(t.prisma));
     const list = await call(servicesGet);
-    expect(list.body!.data).toHaveLength(7);
+    expect(list.body!.data).toHaveLength(8);
     list.body!.data.forEach((s: unknown) => serviceSchema.parse(s));
     const one = await call(serviceGet, { params: { slug: "cac-company" } });
     const service = serviceDetailSchema.parse(one.body!.data);

@@ -99,7 +99,7 @@ export type EventSummary = { claimed: number; done: number; retrying: number; de
  */
 export async function processEvents(
   handlers: HandlerRegistry,
-  { limit = 25, now = new Date() }: { limit?: number; now?: Date } = {},
+  { limit = 25, now = new Date(), deadline }: { limit?: number; now?: Date; deadline?: number } = {},
 ): Promise<EventSummary> {
   const db = getDb();
   const workerId = randomUUID();
@@ -119,6 +119,7 @@ export async function processEvents(
 
   const summary: EventSummary = { claimed: 0, done: 0, retrying: 0, dead: 0 };
   for (const candidate of candidates) {
+    if (deadline !== undefined && Date.now() > deadline) break;
     const { count } = await db.domainEvent.updateMany({
       where: { id: candidate.id, status: candidate.status, attempts: candidate.attempts },
       data: { status: "PROCESSING", lockedAt: now, lockedBy: workerId, attempts: { increment: 1 } },
@@ -127,10 +128,19 @@ export async function processEvents(
     summary.claimed++;
     const attempt = candidate.attempts + 1;
     const mine = { id: candidate.id, lockedBy: workerId };
-    const event = (await db.domainEvent.findUniqueOrThrow({
+    // A stale claim means a worker died handling it. Past the limit it stops here, so one event
+    // that kills its worker cannot hold the front of the queue for ever.
+    if (candidate.status === "PROCESSING" && attempt > EVENT_MAX_ATTEMPTS) {
+      await db.domainEvent.updateMany({ where: mine, data: { status: "DEAD", lastError: "INTERRUPTED", lockedAt: null, lockedBy: null } });
+      log.warn("events.handler_failed", { eventId: candidate.id, attempt, errorClass: "INTERRUPTED", gaveUp: true });
+      summary.dead++;
+      continue;
+    }
+    const event = (await db.domainEvent.findUnique({
       where: { id: candidate.id },
       select: { id: true, type: true, applicationId: true, actorType: true, actorId: true, payload: true, correlationId: true, createdAt: true },
-    })) as unknown as StoredEvent;
+    })) as unknown as StoredEvent | null;
+    if (!event) continue;
 
     try {
       const list = (handlers[event.type] ?? []) as readonly EventHandler<EventType>[];

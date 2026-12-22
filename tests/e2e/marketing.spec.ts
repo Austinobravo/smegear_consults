@@ -25,10 +25,10 @@ test.describe("marketing pages", () => {
     await expect(hero.getByRole("link", { name: "Track Application" })).toHaveAttribute("href", "/track");
   });
 
-  test("services catalogue lists all seven services and links to details", async ({ page }) => {
+  test("services catalogue lists all eight services and links to details", async ({ page }) => {
     await page.goto("/services");
     const cards = page.locator("main article");
-    await expect(cards).toHaveCount(7);
+    await expect(cards).toHaveCount(8);
     await page.getByRole("main").getByRole("link", { name: "SCUML Certificate" }).click();
     await expect(page).toHaveURL(/\/services\/scuml$/);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("SCUML Certificate");

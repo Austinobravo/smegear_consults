@@ -321,6 +321,10 @@ describe("messages between applicants and staff", () => {
     expect((await call(attachmentDownload, { params: { id: noteAttachment } })).status).toBe(303);
     asCustomer(user.id);
     expect((await call(attachmentDownload, { params: { id: noteAttachment } })).status).toBe(404);
+
+    // Support reads every conversation but cannot open identity documents, in chat or uploaded.
+    asStaff(await createStaff(t.prisma, "SUPPORT"));
+    expect((await call(attachmentDownload, { params: { id: attachmentId } })).status).toBe(403);
   });
 
   it("keeps partner and guest applicants to internal notes", async () => {

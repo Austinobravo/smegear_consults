@@ -8,6 +8,9 @@ import { cleanupUploads } from "@/modules/uploads/uploads.service";
  * storage. Called by a scheduler with `Authorization: Bearer <CRON_SECRET>`
  * (GET for Vercel Cron, POST for other schedulers).
  */
+/** Seconds the platform may run this request. */
+export const maxDuration = 60;
+
 async function handle(request: Request) {
   const requestId = requestIdFrom(request);
   if (!hasCronSecret(request)) return failure(requestId, 401, "UNAUTHENTICATED", "Not authorised.");

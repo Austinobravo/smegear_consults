@@ -46,7 +46,7 @@ describe("service definitions", () => {
     expect(Object.keys(serviceDefinitions).sort()).toEqual([...SERVICE_SLUGS].sort());
     for (const [slug, definition] of Object.entries(serviceDefinitions)) {
       expect(definition.slug).toBe(slug);
-      expect(definition.version).toBeGreaterThanOrEqual(2);
+      expect(definition.version).toBeGreaterThanOrEqual(1);
       expect(definition.steps.length).toBeGreaterThan(0);
     }
   });

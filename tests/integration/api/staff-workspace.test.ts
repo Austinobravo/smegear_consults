@@ -22,7 +22,7 @@ import { POST as createRoute } from "@/app/api/v1/registrations/route";
 import { RATE_LIMITS } from "@/lib/rate-limit";
 import { PRIVACY_POLICY_VERSION } from "@/modules/authentication/policy";
 import { processOutbox } from "@/modules/notifications/outbox";
-import { submitApplication } from "@/modules/registrations/applications.service";
+import { submitApplication, transitionApplication } from "@/modules/registrations/applications.service";
 import {
   amendResult,
   answersView,
@@ -121,6 +121,81 @@ describe("applications started by staff", () => {
 
     await processOutbox({ limit: 50 });
     expect(t.lastMailTo(applicant.email).subject).toMatch(/We have started your/);
+  });
+
+  it("staff enter the corrections an applicant without an account sends, and the application goes back for review", async () => {
+    const officer = await createStaff(t.prisma, "REGISTRATION_OFFICER");
+    as({ admin: officer });
+    const { values, uploads } = registrationFixture("trademark");
+    await stageFixtureUploads(t.prisma, { adminId: officer.adminId }, uploads);
+    const applicant = { fullName: "Tunde Adeyemi", email: uniqueEmail("guest") };
+    const created = await call(staffCreate, { method: "POST", json: { serviceSlug: "trademark", applicant, consent, submit: true, data: values } });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    const id = created.body!.data.id as string;
+
+    const reviewer = await createStaff(t.prisma, "REVIEWER");
+    const move = async (version: number, to: "UNDER_REVIEW" | "ACTION_REQUIRED" | "APPROVED", extra: object = {}) => {
+      const result = await transitionApplication({ adminId: reviewer.adminId }, { applicationId: id, version, to, ...extra });
+      if (!result.ok) throw new Error(`${result.reason} ${JSON.stringify(result.issues)}`);
+      return result.version;
+    };
+    const review = await move(created.body!.data.version, "UNDER_REVIEW");
+    await move(review, "ACTION_REQUIRED", {
+      reason: "The CAC document is unreadable and the name is misspelt.",
+      corrections: [
+        { kind: "FIELD", target: "trademarkName" },
+        { kind: "DOCUMENT", target: "cac_document" },
+      ],
+    });
+
+    // A colleague takes the call: they open the answers, fix the name and attach the new file.
+    const colleague = await createStaff(t.prisma, "REGISTRATION_OFFICER");
+    as({ admin: colleague });
+    const draft = await call(draftGet, { params: { id } });
+    expect(draft.status, JSON.stringify(draft.body)).toBe(200);
+    expect(draft.body!.data).toMatchObject({ status: "ACTION_REQUIRED", data: { trademarkName: values.trademarkName } });
+    const replacement = registrationFixture("trademark").uploads.find((u) => u.kinds.includes("pdf"))!;
+    await stageFixtureUploads(t.prisma, { adminId: colleague.adminId }, [replacement]);
+    const corrected = { ...values, trademarkName: "SUNNY HARVEST FOODS", cacDocuments: [replacement.id] };
+    const saved = await call(draftPut, { method: "PUT", params: { id }, json: { version: draft.body!.data.version, data: corrected } });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    const resubmitted = await call(submitRoute, { method: "POST", params: { id }, json: { version: saved.body!.data.version } });
+    expect(resubmitted.status, JSON.stringify(resubmitted.body)).toBe(200);
+    expect(resubmitted.body!.data.status).toBe("RESUBMITTED");
+
+    const row = await t.prisma.registrationApplication.findUniqueOrThrow({
+      where: { id },
+      include: { businessDetail: true, correctionRequests: true, statusHistory: { orderBy: { createdAt: "desc" }, take: 1 } },
+    });
+    expect(row.businessDetail?.trademarkName).toBe("SUNNY HARVEST FOODS");
+    expect(row.correctionRequests.map((c) => c.status)).toEqual(["RESOLVED"]);
+    expect(row.statusHistory[0]).toMatchObject({ fromStatus: "ACTION_REQUIRED", toStatus: "RESUBMITTED", changedByAdminId: colleague.adminId });
+    const documents = await t.prisma.registrationDocument.findMany({ where: { applicationId: id, documentType: "cac_document" } });
+    expect(documents.find((d) => d.supersededById === null)?.uploadId).toBe(replacement.id);
+    expect(documents.filter((d) => d.supersededById !== null)).toHaveLength(1);
+    expect(await t.prisma.auditLog.count({ where: { action: "registration.resubmitted", entityId: id, actorId: colleague.adminId } })).toBe(1);
+
+    // Back through review to a decision.
+    const approved = await move(await move(row.version, "UNDER_REVIEW"), "APPROVED");
+    expect(approved).toBe(row.version + 2);
+    // Nothing to correct once decided.
+    expect((await call(draftGet, { params: { id } })).status).toBe(404);
+  });
+
+  it("leaves corrections to applicants who filed themselves, and to staff who may file", async () => {
+    const { id, version } = await submitted("trademark");
+    const reviewer = await createStaff(t.prisma, "REVIEWER");
+    const review = await transitionApplication({ adminId: reviewer.adminId }, { applicationId: id, version, to: "UNDER_REVIEW" });
+    if (!review.ok) throw new Error(review.reason);
+    const action = await transitionApplication({ adminId: reviewer.adminId }, { applicationId: id, version: review.version, to: "ACTION_REQUIRED", reason: "Fix the name." });
+    if (!action.ok) throw new Error(action.reason);
+    // The customer filed it, so the customer corrects it: staff cannot open it as theirs.
+    as({ admin: await createStaff(t.prisma, "REGISTRATION_OFFICER") });
+    expect((await call(draftGet, { params: { id } })).status).toBe(404);
+    expect((await call(submitRoute, { method: "POST", params: { id }, json: { version: action.version } })).status).toBe(404);
+    // Staff without the filing permission are refused outright.
+    as({ admin: reviewer });
+    expect((await call(draftGet, { params: { id } })).status).toBe(403);
   });
 
   it("needs exactly one applicant, an existing customer and the create permission", async () => {

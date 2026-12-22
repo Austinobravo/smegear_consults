@@ -4,9 +4,9 @@ import { getServiceBySlug, SERVICE_SLUGS, serviceCatalogue } from "@/registratio
 import { APPLICATION_STATUSES, STATUS_META } from "@/registration-engine/status";
 
 describe("service catalogue", () => {
-  it("contains exactly the seven required services", () => {
+  it("contains exactly the eight required services", () => {
     expect(serviceCatalogue.map((s) => s.slug).sort()).toEqual([...SERVICE_SLUGS].sort());
-    expect(serviceCatalogue).toHaveLength(7);
+    expect(serviceCatalogue).toHaveLength(8);
   });
 
   it("uses unique, URL-safe slugs and unique three-letter reference codes", () => {

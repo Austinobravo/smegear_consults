@@ -78,7 +78,7 @@ export const isTemplateName = (value: string): value is TemplateName => value in
  * applicant's account, behind sign-in.
  */
 export function redactSensitive(text: string): string {
-  return text.replace(/\+?\d(?:[\s.-]?\d){9,}/g, "[number removed]");
+  return text.replace(/\+?\d(?:[\s./-]?\d){9,}/g, "[number removed]");
 }
 
 type Urls = { base: string };

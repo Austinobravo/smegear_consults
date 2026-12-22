@@ -7,8 +7,9 @@ import { fieldContext, getCipher } from "@/lib/crypto";
 import { getDb } from "@/lib/db/client";
 import { getEnv } from "@/lib/env";
 import { log } from "@/lib/log";
+import { consumeRateLimit, RATE_LIMITS } from "@/lib/rate-limit";
 import { getDocumentStorage } from "@/lib/storage";
-import { advances, type InboundMessage, mapStatus, parseWebhook, type StatusUpdate } from "@/lib/whatsapp/payload";
+import { advances, type InboundMessage, mapStatus, parseWebhook, replaceableBy, type StatusUpdate } from "@/lib/whatsapp/payload";
 import { getWhatsAppProvider, WhatsAppProviderError } from "@/lib/whatsapp/provider";
 import { appendMessage, ensureConversation, MESSAGE_MAX_LENGTH } from "@/modules/conversations/conversations.service";
 import { publishEvent } from "@/modules/events/events.service";
@@ -35,6 +36,8 @@ import { toE164 } from "./phone";
  */
 
 export const MAX_EVENT_ATTEMPTS = 6;
+/** Tries a status for an unknown message gets before it is set aside (about 20 minutes with the backoff). */
+const UNKNOWN_STATUS_ATTEMPTS = 4;
 const BACKOFF_MINUTES = [1, 5, 15, 60, 240];
 const STALE_MINUTES = 10;
 /** Unmatched files wait this long for staff to link them, then the upload cleanup removes them. */
@@ -62,7 +65,7 @@ class RetryLater extends Error {}
 export type WebhookSummary = { claimed: number; processed: number; retrying: number; dead: number };
 
 /** Handles stored deliveries that are due. Safe to run from several workers at once. */
-export async function processWebhookEvents({ limit = 25, now = new Date() }: { limit?: number; now?: Date } = {}): Promise<WebhookSummary> {
+export async function processWebhookEvents({ limit = 25, now = new Date(), deadline }: { limit?: number; now?: Date; deadline?: number } = {}): Promise<WebhookSummary> {
   const db = getDb();
   const worker = randomUUID();
   const summary: WebhookSummary = { claimed: 0, processed: 0, retrying: 0, dead: 0 };
@@ -79,6 +82,7 @@ export async function processWebhookEvents({ limit = 25, now = new Date() }: { l
   });
 
   for (const candidate of candidates) {
+    if (deadline !== undefined && Date.now() > deadline) break;
     const { count } = await db.whatsAppWebhookEvent.updateMany({
       where: { id: candidate.id, status: candidate.status, attempts: candidate.attempts },
       data: { status: "PROCESSING", lockedAt: now, lockedBy: worker, attempts: { increment: 1 } },
@@ -87,6 +91,14 @@ export async function processWebhookEvents({ limit = 25, now = new Date() }: { l
     summary.claimed++;
     const attempt = candidate.attempts + 1;
     const mine = { id: candidate.id, lockedBy: worker };
+    // A claim that went stale means the worker died handling it. Past the limit it stops here,
+    // so one delivery that kills its worker cannot hold the front of the queue for ever.
+    if (candidate.status === "PROCESSING" && attempt > MAX_EVENT_ATTEMPTS) {
+      await db.whatsAppWebhookEvent.updateMany({ where: mine, data: { status: "DEAD", lastError: "INTERRUPTED", lockedAt: null, lockedBy: null } });
+      log.warn("whatsapp.webhook_failed", { webhookEventId: candidate.id, attempt, code: "INTERRUPTED", gaveUp: true });
+      summary.dead++;
+      continue;
+    }
     const row = await db.whatsAppWebhookEvent.findUniqueOrThrow({ where: { id: candidate.id }, select: { id: true, payload: true } });
 
     let outcome: "done" | "malformed" | Error;
@@ -96,8 +108,11 @@ export async function processWebhookEvents({ limit = 25, now = new Date() }: { l
       outcome = error instanceof Error ? error : new Error("unknown");
     }
 
-    if (outcome === "done") {
-      await db.whatsAppWebhookEvent.updateMany({ where: mine, data: { status: "DONE", processedAt: new Date(), lastError: null, lockedAt: null, lockedBy: null } });
+    // Statuses for a message we never stored (sent elsewhere, or its send was interrupted) are
+    // given a few tries for the send to catch up, then set aside rather than failed.
+    const unknownOnly = outcome instanceof RetryLater && attempt >= UNKNOWN_STATUS_ATTEMPTS;
+    if (outcome === "done" || unknownOnly) {
+      await db.whatsAppWebhookEvent.updateMany({ where: mine, data: { status: "DONE", processedAt: new Date(), lastError: unknownOnly ? "UNKNOWN_MESSAGE" : null, lockedAt: null, lockedBy: null } });
       summary.processed++;
       continue;
     }
@@ -166,7 +181,11 @@ async function handleStatus(update: StatusUpdate): Promise<boolean> {
     },
   });
   if (count === 1 && row.conversationMessageId) {
-    await db.conversationMessage.update({ where: { id: row.conversationMessageId }, data: { deliveryStatus: next, ...(failureCode ? { failureCode } : {}) } });
+    // Conditional: two workers applying "delivered" and "read" at once never leave the conversation behind.
+    await db.conversationMessage.updateMany({
+      where: { id: row.conversationMessageId, OR: [{ deliveryStatus: null }, { deliveryStatus: { in: replaceableBy(next) } }] },
+      data: { deliveryStatus: next, ...(failureCode ? { failureCode } : {}) },
+    });
   }
   // A lost race with another status: let the delivery be handled again.
   return count === 1 || (await handleStatus(update));
@@ -178,7 +197,7 @@ const STOP_WORDS = new Set(["STOP", "STOP ALL", "UNSUBSCRIBE", "OPT OUT", "OPTOU
 const START_WORDS = new Set(["START", "UNSTOP", "SUBSCRIBE", "OPT IN", "OPTIN"]);
 
 const REPLIES = {
-  linked: "Your WhatsApp is now connected to your SME GEAR account. We will send updates about your applications here, and you can message us here too. Reply STOP at any time to stop.",
+  linked: (account: string) => `Your WhatsApp is now connected to the SME GEAR account ${account}. We will send updates about your applications here, and you can message us here too. If that is not your account, or to stop at any time, reply STOP.`,
   badCode: "That code has expired or is not right. Get a new one from your SME GEAR account (Notifications, then WhatsApp) and send it again.",
   stopped: "You will not get any more WhatsApp messages from SME GEAR. Reply START to get them again. Your account and emails are not affected.",
   started: "WhatsApp updates from SME GEAR are back on. Reply STOP at any time to stop.",
@@ -290,6 +309,9 @@ async function routeToApplication(contact: ContactRow, quotedId: string | undefi
 
 const isUniqueViolation = (error: unknown) => error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
 
+const kindOf = (message: InboundMessage): WhatsAppMessageKind =>
+  message.image ? "IMAGE" : message.document ? "DOCUMENT" : message.type === "text" || message.type === "button" || message.type === "interactive" ? "TEXT" : "OTHER";
+
 async function handleInbound(message: InboundMessage, profileName: string | null, now: Date): Promise<void> {
   const db = getDb();
   if (message.type === "reaction" || message.type === "system" || message.type === "unsupported") return;
@@ -322,7 +344,8 @@ async function handleInbound(message: InboundMessage, profileName: string | null
     await inTransactionOnce(async (tx) => {
       await record(tx);
       const linked = code ? await redeemLinkCode(tx, code, contact.id, now) : { ok: false as const };
-      await queueSystemReply(tx, { contactId: contact.id, text: linked.ok ? REPLIES.linked : REPLIES.badCode, purpose: "system.link", dedupeKey: `reply:${message.id}` });
+      // Names the (masked) account, so whoever sent the code can see which account it was.
+      await queueSystemReply(tx, { contactId: contact.id, text: linked.ok ? REPLIES.linked(linked.account) : REPLIES.badCode, purpose: "system.link", dedupeKey: `reply:${message.id}` });
     });
     return;
   }
@@ -343,9 +366,17 @@ async function handleInbound(message: InboundMessage, profileName: string | null
     return;
   }
 
+  // A number flooding us is cut off for the hour: its messages are not kept or their files fetched.
+  const allowed = await consumeRateLimit(`whatsapp-inbound:${contact.id}`, RATE_LIMITS.whatsappInboundContact);
+  if (!allowed.allowed) {
+    await inTransactionOnce((tx) => record(tx, kindOf(message)));
+    log.warn("whatsapp.inbound_rate_limited", { contactId: contact.id });
+    return;
+  }
+
   contact = (await db.whatsAppContact.findUniqueOrThrow({ where: { id: contact.id }, select: { id: true, userId: true, verifiedAt: true, optedOutAt: true, lastInboundAt: true } })) as ContactRow;
   const application = await routeToApplication(contact, message.context?.id);
-  const kind: WhatsAppMessageKind = message.image ? "IMAGE" : message.document ? "DOCUMENT" : message.type === "text" || message.type === "button" || message.type === "interactive" ? "TEXT" : "OTHER";
+  const kind = kindOf(message);
   const staged = kind === "IMAGE" || kind === "DOCUMENT" ? await stageMedia(message, contact, application ? `applications/${application.reference}/messages` : "whatsapp/unmatched") : null;
   const uploadId = staged && "uploadId" in staged ? staged.uploadId : null;
   const notes = [staged && "note" in staged ? staged.note : "", UNSUPPORTED[message.type] ? `(Sent ${UNSUPPORTED[message.type]} on WhatsApp. Only text, photos and PDF files come through.)` : ""].filter(Boolean);

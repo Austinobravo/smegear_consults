@@ -81,6 +81,7 @@ export function MessageThread({
   canNote = false,
   replyBlockedReason,
   whatsapp = null,
+  canOpenFiles = true,
   emptyText,
 }: {
   audience: "customer" | "staff";
@@ -96,6 +97,8 @@ export function MessageThread({
   replyBlockedReason?: string | null;
   /** Staff only: the applicant's WhatsApp; null hides the option. */
   whatsapp?: ThreadWhatsApp | null;
+  /** Staff only: false (no documents.read) lists files without links. */
+  canOpenFiles?: boolean;
   emptyText: string;
 }) {
   const [messages, setMessages] = useState(() => merge([], initial.messages));
@@ -287,19 +290,27 @@ export function MessageThread({
                 <ul className="mt-2 flex flex-col gap-1.5">
                   {m.attachments.map((a) => (
                     <li key={a.id}>
-                      <a
-                        href={`/api/v1/message-attachments/${a.id}/download`}
-                        rel="noopener"
-                        className={cn(
-                          "flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium underline-offset-2 hover:underline",
-                          mine(m) && !m.internal ? "bg-white/15 text-white" : "bg-slate-100 text-brand-800",
-                        )}
-                      >
-                        <FileText aria-hidden="true" className="size-4 shrink-0" />
-                        <span className="truncate">{a.filename}</span>
-                        <span className="shrink-0 opacity-80">{formatBytes(a.bytes)}</span>
-                        <Download aria-hidden="true" className="size-3.5 shrink-0" />
-                      </a>
+                      {canOpenFiles ? (
+                        <a
+                          href={`/api/v1/message-attachments/${a.id}/download`}
+                          rel="noopener"
+                          className={cn(
+                            "flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium underline-offset-2 hover:underline",
+                            mine(m) && !m.internal ? "bg-white/15 text-white" : "bg-slate-100 text-brand-800",
+                          )}
+                        >
+                          <FileText aria-hidden="true" className="size-4 shrink-0" />
+                          <span className="truncate">{a.filename}</span>
+                          <span className="shrink-0 opacity-80">{formatBytes(a.bytes)}</span>
+                          <Download aria-hidden="true" className="size-3.5 shrink-0" />
+                        </a>
+                      ) : (
+                        <span className={cn("flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs", mine(m) && !m.internal ? "bg-white/15 text-white" : "bg-slate-100 text-slate-700")}>
+                          <FileText aria-hidden="true" className="size-4 shrink-0" />
+                          <span className="truncate">{a.filename}</span>
+                          <span className="shrink-0 opacity-80">Opening files needs document access</span>
+                        </span>
+                      )}
                     </li>
                   ))}
                 </ul>

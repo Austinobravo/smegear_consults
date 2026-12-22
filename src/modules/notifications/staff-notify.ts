@@ -1,9 +1,11 @@
 import "server-only";
 
 import { getDb } from "@/lib/db/client";
+import { log } from "@/lib/log";
 
 import { enqueueEmails } from "./outbox";
 import { STAFF_TOPIC_FOR_NOTICE } from "./rules";
+import { redactSensitive } from "./templates";
 import { staffWantingEmail } from "./settings.service";
 
 /**
@@ -29,9 +31,16 @@ export async function notifyStaff(notices: Notice[]): Promise<Set<string>> {
   const data = notices.filter((n) => active.has(n.adminId));
   if (data.length === 0) return active;
   await db.notification.createMany({ data, skipDuplicates: true });
-  await emailCopies(data);
+  // The notices are saved; a copy that cannot be queued never undoes them or the work that sent them.
+  try {
+    await emailCopies(data);
+  } catch (error) {
+    log.warn("notifications.staff_email_copy_failed", { count: data.length, errorClass: error instanceof Error ? error.name : "unknown" });
+  }
   return active;
 }
+
+const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text);
 
 /** Where a notice leads in the staff portal. */
 const noticePath = (notice: Notice) => `/admin/applications/${notice.applicationId}${notice.type === "staff.customer_message" ? "/messages" : ""}`;
@@ -59,7 +68,8 @@ async function emailCopies(notices: Notice[]): Promise<void> {
         template: "staff.notice" as const,
         to,
         dedupeKey: `${notice.dedupeKey}:email`,
-        payload: { title: notice.title, body: notice.body, path: noticePath(notice) },
+        // Bodies can quote staff-written reasons: long numbers are removed and the length kept to the email's limit.
+        payload: { title: clip(notice.title, 160), body: clip(redactSensitive(notice.body), 300), path: noticePath(notice) },
       });
     }
   }

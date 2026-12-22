@@ -64,7 +64,10 @@ async function firstResponses(f: OperationsFilters): Promise<FirstResponse[]> {
       FROM conversation_messages m
       JOIN conversations c ON c.id = m."conversationId"
       JOIN registration_applications a ON a.id = c."applicationId"
+      -- Only conversations an applicant wrote in during the range (a first message in the range
+      -- means the latest is too), and only their messages before its end: the rest of history is not read.
       WHERE m."authorType" = 'CUSTOMER' AND m.visibility = 'CUSTOMER' ${channel} AND ${app}
+        AND c."lastCustomerMessageAt" >= ${f.from} AND m."createdAt" < ${f.to}
       GROUP BY m."conversationId"
     )
     SELECT f."conversationId", f.asked,
@@ -294,6 +297,8 @@ export type HealthReport = {
 };
 
 const STALE_AFTER_MINUTES: Record<JobName, number> = { "process-outbox": 30, "purge-expired": 26 * 60, "cleanup-uploads": 26 * 60 };
+/** Longer than any job's maxDuration: a run still unfinished after this was stopped. */
+const JOB_MAX_RUN_MS = 10 * 60_000;
 
 export async function healthReport(now = new Date()): Promise<HealthReport> {
   const db = getDb();
@@ -319,13 +324,15 @@ export async function healthReport(now = new Date()): Promise<HealthReport> {
     approvalsWaiting: approvals,
     jobs: (Object.keys(JOB_NAMES) as JobName[]).map((name) => {
       const run = jobs.find((j) => j.name === name);
+      // Started, never finished, and older than any run may last: the platform stopped it.
+      const killed = Boolean(run && (!run.lastFinishedAt || run.lastFinishedAt < run.lastStartedAt) && now.getTime() - run.lastStartedAt.getTime() > JOB_MAX_RUN_MS);
       return {
         name,
         label: JOB_NAMES[name],
         lastStartedAt: run?.lastStartedAt ?? null,
         lastFinishedAt: run?.lastFinishedAt ?? null,
-        ok: run ? run.lastOk : null,
-        error: run?.lastError ?? null,
+        ok: run ? run.lastOk && !killed : null,
+        error: killed ? "did_not_finish" : (run?.lastError ?? null),
         durationMs: run?.durationMs ?? null,
         stale: !run || now.getTime() - run.lastStartedAt.getTime() > STALE_AFTER_MINUTES[name] * 60_000,
       };

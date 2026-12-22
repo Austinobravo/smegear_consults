@@ -38,7 +38,7 @@ import { POST as linkUnmatchedRoute } from "@/app/api/v1/admin/whatsapp/unmatche
 import { GET as unmatchedRoute } from "@/app/api/v1/admin/whatsapp/unmatched/route";
 import { POST as linkRoute } from "@/app/api/v1/me/whatsapp/link/route";
 import { DELETE as disconnectRoute, GET as myWhatsAppRoute } from "@/app/api/v1/me/whatsapp/route";
-import { POST as customerMessagesPost } from "@/app/api/v1/registrations/[id]/messages/route";
+import { GET as customerMessagesGet, POST as customerMessagesPost } from "@/app/api/v1/registrations/[id]/messages/route";
 import { GET as webhookGet, POST as webhookPost } from "@/app/api/webhooks/whatsapp/route";
 import { setDocumentStorage } from "@/lib/storage";
 import type { ProviderTemplate, WhatsAppProvider } from "@/lib/whatsapp/provider";
@@ -321,8 +321,14 @@ describe("incoming messages", () => {
     const linked = await call(linkUnmatchedRoute, { method: "POST", params: { id: hello.id }, json: { reference: app.reference } });
     expect(linked.status).toBe(200);
     const message = await t.prisma.conversationMessage.findFirstOrThrow({ where: { conversationId: linked.body!.data.conversationId, channel: "WHATSAPP" } });
-    // Filed as the applicant's side of the conversation, without naming an account.
-    expect(message).toMatchObject({ authorType: "CUSTOMER", authorUserId: null });
+    // Filed as a staff-only note by whoever linked it, never as the applicant's own message: the
+    // applicant's thread never shows a stranger's message filed under their reference.
+    expect(message).toMatchObject({ authorType: "STAFF", authorAdminId: support.adminId, authorUserId: null, visibility: "INTERNAL", providerMessageId: null });
+    asCustomer(app.user.id);
+    const thread = await call(customerMessagesGet, { params: { id: app.id } });
+    expect(thread.status).toBe(200);
+    expect(thread.body!.data.messages.map((m: { id: string }) => m.id)).not.toContain(message.id);
+    asStaff(support);
     expect(await t.prisma.auditLog.count({ where: { action: "whatsapp.message_linked", actorId: support.adminId } })).toBe(1);
     // Linking proves nothing about the number.
     expect(await t.prisma.whatsAppContact.count({ where: { userId: app.user.id } })).toBe(0);
@@ -500,13 +506,18 @@ describe("sending", () => {
 // ─── Meta's API, stubbed at fetch ────────────────────────────────────────────
 
 describe("Meta Cloud API adapter", () => {
-  it("retries rate limits, outages, timeouts and token errors; gives up on bad numbers; never claims delivery", async () => {
+  it("retries rate limits, outages and token errors; stops on bad numbers and on uncertain sends; never claims delivery", async () => {
     const app = await connected();
     await receive([text(app.phone, "Hi")]);
     const conversationId = await conversationOf(app.id);
     asStaff(await createStaff(t.prisma, "ADMIN"));
     const reply = await call(staffMessagesPost, { method: "POST", params: { id: conversationId }, json: { body: "Checking now.", whatsapp: true } });
     const row = () => t.prisma.whatsAppMessage.findFirstOrThrow({ where: { conversationMessageId: reply.body!.data.id } });
+    const mirrored = async () => (await t.prisma.conversationMessage.findUniqueOrThrow({ where: { id: reply.body!.data.id } })).deliveryStatus;
+
+    // Only this reply may reach the stub: messages earlier tests left queued would take its answers.
+    const own = await row();
+    await t.prisma.whatsAppMessage.updateMany({ where: { id: { not: own.id }, status: { in: ["QUEUED", "PROCESSING"] } }, data: { status: "CANCELLED" } });
 
     setWhatsAppProvider(undefined); // the real Meta adapter, from the environment
     const requests: { url: string; init: RequestInit }[] = [];
@@ -514,38 +525,61 @@ describe("Meta Cloud API adapter", () => {
     const plan: (() => Response)[] = [
       () => respond(429, { error: { code: 130429, message: "Rate limit hit" } }),
       () => respond(500, { error: { code: 1, message: "Unknown" } }),
-      () => {
-        throw Object.assign(new Error("timed out"), { name: "TimeoutError" });
-      },
       () => respond(401, { error: { code: 190, message: "Invalid OAuth access token" } }),
-      () => respond(400, { error: { code: 131026, message: "Message undeliverable" } }),
     ];
     vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
       requests.push({ url, init });
       return plan.shift()!();
     });
 
-    const expected = ["rate_limited", "provider_unavailable", "timeout", "auth_failed"];
+    const expected = ["rate_limited", "provider_unavailable", "auth_failed"];
     for (const [index, code] of expected.entries()) {
-      await sendAll(new Date(Date.now() + (index + 1) * 5 * HOUR));
+      await sendAll(new Date(Date.now() + (index + 1) * HOUR));
       expect(await row()).toMatchObject({ status: "QUEUED", failureCode: code, attempts: index + 1 });
     }
-    await sendAll(new Date(Date.now() + 22 * HOUR));
-    expect(await row()).toMatchObject({ status: "FAILED", failureCode: "undeliverable" });
-    expect((await t.prisma.conversationMessage.findUniqueOrThrow({ where: { id: reply.body!.data.id } })).deliveryStatus).toBe("FAILED");
-
     expect(requests[0]!.url).toBe("https://graph.facebook.com/v26.0/1111/messages");
     expect((requests[0]!.init.headers as Record<string, string>).authorization).toBe("Bearer test-access-token-not-real");
     expect(JSON.parse(requests[0]!.init.body as string)).toMatchObject({ messaging_product: "whatsapp", to: app.phone, type: "text", text: { body: "Checking now." } });
 
-    // Staff retry; Meta accepts. Accepted is all we claim.
+    // A timeout may mean Meta accepted it: never sent again on its own, staff decide.
+    plan.push(() => {
+      throw Object.assign(new Error("timed out"), { name: "TimeoutError" });
+    });
+    await sendAll(new Date(Date.now() + 4 * HOUR));
+    expect(await row()).toMatchObject({ status: "FAILED", failureCode: "timeout", attempts: 4 });
+    expect(await mirrored()).toBe("FAILED");
+    const sentSoFar = requests.length;
+    await sendAll(new Date(Date.now() + 5 * HOUR));
+    expect(requests).toHaveLength(sentSoFar);
+
     const admin = await createStaff(t.prisma, "ADMIN");
     asStaff(admin);
-    const retried = await call(retryRoute, { method: "POST", params: { id: (await row()).id } });
-    expect(retried.status).toBe(200);
+    const retry = async () => expect((await call(retryRoute, { method: "POST", params: { id: (await row()).id } })).status).toBe(200);
+
+    // A success we cannot read is just as uncertain.
+    await retry();
+    plan.push(() => new Response("<html>ok</html>", { status: 200 }));
+    await sendAll(new Date(Date.now() + 6 * HOUR));
+    expect(await row()).toMatchObject({ status: "FAILED", failureCode: "unexpected_response" });
+
+    // A number Meta cannot deliver to fails at once.
+    await retry();
+    plan.push(() => respond(400, { error: { code: 131026, message: "Message undeliverable" } }));
+    await sendAll(new Date(Date.now() + 7 * HOUR));
+    expect(await row()).toMatchObject({ status: "FAILED", failureCode: "undeliverable" });
+
+    // Staff retry; Meta accepts. Accepted is all we claim.
+    await retry();
     plan.push(() => respond(200, { messaging_product: "whatsapp", contacts: [{ wa_id: app.phone }], messages: [{ id: "wamid.meta.accepted" }] }));
-    await sendAll(new Date(Date.now() + 23 * HOUR));
+    await sendAll(new Date(Date.now() + 8 * HOUR));
     expect(await row()).toMatchObject({ status: "ACCEPTED", providerMessageId: "wamid.meta.accepted", deliveredAt: null });
+    expect(await mirrored()).toBe("ACCEPTED");
+
+    // A "delivered" status handled before the sender's mirror write is never moved back.
+    await statuses([{ id: "wamid.meta.accepted", status: "delivered", timestamp: seconds(), recipient_id: app.phone }]);
+    expect(await mirrored()).toBe("DELIVERED");
+    await statuses([{ id: "wamid.meta.accepted", status: "sent", timestamp: seconds(), recipient_id: app.phone }]);
+    expect(await mirrored()).toBe("DELIVERED");
   });
 });
 

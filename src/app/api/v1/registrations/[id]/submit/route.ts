@@ -22,7 +22,8 @@ export const POST = defineRoute(
       return {
         status: 200,
         message: result.resubmitted ? "Corrections submitted successfully" : "Registration submitted successfully",
-        data: await getApplication({ kind: "owner", actor: owner }, params.id),
+        // Staff who entered a colleague's corrections no longer own it once resubmitted: they read it as staff.
+        data: await getApplication(actor.kind === "admin" ? { kind: "staff" } : { kind: "owner", actor: owner }, params.id),
         applicationId: params.id,
       };
     });

@@ -363,7 +363,14 @@ export function RegistrationForm(props: Props) {
           </Alert>
         ) : null}
 
-        {correcting && props.correction ? <CorrectionPanel correction={props.correction} definition={definition} onJump={goTo} /> : null}
+        {correcting && props.correction ? (
+          <CorrectionPanel
+            title={mode === "staff" ? "Corrections requested from the applicant" : "Our team asked for corrections"}
+            correction={props.correction}
+            definition={definition}
+            onJump={goTo}
+          />
+        ) : null}
 
         {banner ? (
           <Alert variant="error" title="We could not continue">
@@ -518,12 +525,22 @@ function SaveStatus({ state, savedAt, dirty, onRetry }: { state: SaveState; save
   );
 }
 
-function CorrectionPanel({ correction, definition, onJump }: { correction: CorrectionView; definition: ServiceDefinition; onJump: (step: number) => void }) {
+function CorrectionPanel({
+  title,
+  correction,
+  definition,
+  onJump,
+}: {
+  title: string;
+  correction: CorrectionView;
+  definition: ServiceDefinition;
+  onJump: (step: number) => void;
+}) {
   return (
     <section aria-labelledby="correction-title" className="rounded-2xl border-2 border-accent-300 bg-accent-50 p-5">
       <h2 id="correction-title" className="flex items-center gap-2 text-lg font-bold text-accent-900">
         <TriangleAlert aria-hidden="true" className="size-5" />
-        Our team asked for corrections
+        {title}
       </h2>
       <p className="mt-2 whitespace-pre-wrap text-accent-950">{correction.message}</p>
       {correction.items.length > 0 ? (

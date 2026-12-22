@@ -34,8 +34,11 @@ export const SUMMARY_LABELS: Record<SummaryFrequency, string> = { NONE: "No summ
 
 /** Staff-written escalations: what management reads, so no identity numbers. */
 export const REASON_MAX = 500;
-/** Long digit runs look like NIN, BVN, account or phone numbers: refused in text sent to management. */
-export const looksSensitive = (text: string) => /\d[\d\s-]{8,}\d/.test(text);
+/**
+ * Long digit runs look like NIN, BVN, account or phone numbers: refused in text sent to management.
+ * Ten or more digits, alone or split by spaces, dots, dashes or slashes; the same rule that removes them from emails. Dates pass.
+ */
+export const looksSensitive = (text: string) => /\+?\d(?:[\s./-]?\d){9,}/.test(text);
 
 /** Alerts a day about failed deliveries need at least this many failures first. */
 export const DELIVERY_FAILURE_THRESHOLD = 3;

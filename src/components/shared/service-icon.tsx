@@ -1,4 +1,4 @@
-import { BadgeCheck, Building2, FlaskConical, HandHeart, type LucideIcon, ShieldCheck, Ship, Store } from "lucide-react";
+import { BadgeCheck, Building2, FlaskConical, HandHeart, type LucideIcon, Receipt, ShieldCheck, Ship, Store } from "lucide-react";
 
 import type { ServiceIcon as ServiceIconName } from "@/registration-engine/catalogue";
 
@@ -10,6 +10,7 @@ const icons: Record<ServiceIconName, LucideIcon> = {
   "badge-check": BadgeCheck,
   flask: FlaskConical,
   ship: Ship,
+  receipt: Receipt,
 };
 
 export function ServiceIcon({ name, className }: { name: ServiceIconName; className?: string }) {

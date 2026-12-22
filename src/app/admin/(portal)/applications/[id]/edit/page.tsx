@@ -19,10 +19,12 @@ import { getServiceDefinition } from "@/registration-engine/definitions";
 export const metadata: Metadata = { title: "Edit application" };
 
 /**
- * Two jobs, one form:
+ * Three jobs, one form:
  * - a draft this staff member started for someone: fill it in and submit it;
- * - submitted answers: amend them (registrations.update), with full identity numbers,
- *   which is why opening this screen is audited.
+ * - corrections requested on an application staff filed: enter what the applicant sent
+ *   and resubmit it, so it goes back for review;
+ * - submitted answers: amend them (registrations.update).
+ * The last two show full identity numbers, which is why opening them is audited.
  */
 async function EditContent({ params }: { params: Promise<{ id: string }> }) {
   const [{ id }, admin] = await Promise.all([params, requireAdmin()]);
@@ -79,6 +81,45 @@ async function EditContent({ params }: { params: Promise<{ id: string }> }) {
           maxFileBytes={maxFileBytes}
           emailVerified
           correction={null}
+        />
+      </div>
+    );
+  }
+
+  if (application.status === "ACTION_REQUIRED") {
+    if (!context.createdByAdminId) {
+      return (
+        <Alert variant="info" title="The applicant makes these corrections">
+          This application was not filed by our staff, so the applicant (or the partner who applied for them) sends the corrections.
+        </Alert>
+      );
+    }
+    // Submitting uses the on-behalf permission; the form holds full identity numbers.
+    if (!admin.permissions.has("registrations.create_on_behalf") || !admin.permissions.has("registrations.reveal_sensitive")) {
+      return <NoAccess what="entering corrections" />;
+    }
+    const draft = await loadDraft({ type: "ADMIN", id: admin.adminId }, id);
+    if (!draft.ok) notFound();
+    await recordAudit({ actorType: "ADMIN", actorId: admin.adminId, action: "registration.answers_opened", entityType: "RegistrationApplication", entityId: id, metadata: { reference: application.reference, purpose: "corrections" } });
+    const open = application.corrections.find((c) => c.status === "OPEN");
+    return (
+      <div className="flex flex-col gap-6">
+        {header("Enter corrections", "Change what the applicant sent you, then submit: the application goes back for review. Answers save automatically.")}
+        <RegistrationForm
+          key={`correct:${draft.status}`}
+          mode="staff"
+          returnTo={back}
+          applicationId={id}
+          reference={draft.reference}
+          definition={definition}
+          status={draft.status}
+          initialValues={draft.values}
+          initialVersion={draft.version}
+          savedAt={draft.savedAt?.toISOString() ?? null}
+          files={await fileInfoFor(uploadIdsInAnswers(draft.values))}
+          maxFileBytes={maxFileBytes}
+          emailVerified
+          correction={open ? { message: open.message, items: open.items } : null}
         />
       </div>
     );

@@ -3,6 +3,7 @@ import "server-only";
 import type { Prisma, SummaryFrequency } from "@/generated/prisma/client";
 import { getDb } from "@/lib/db/client";
 import { getEnv } from "@/lib/env";
+import { log } from "@/lib/log";
 import { checkWhatsAppConfig } from "@/lib/whatsapp/config";
 import { LAGOS_OFFSET_MINUTES } from "@/modules/follow-ups/calendar";
 import { enqueueEmails, scheduleOutboxDelivery } from "@/modules/notifications/outbox";
@@ -111,31 +112,44 @@ export async function runManagement({ now = new Date() }: { now?: Date } = {}): 
     const period = summaryPeriod(r.summary, r.summaryHour, now);
     // Not yet due, already sent, or the recipient was added after it was due (starts next time).
     if (!period || now < period.dueAt || r.lastSummaryKey === period.key || r.createdAt > period.dueAt) continue;
-    const { count } = await db.managementRecipient.updateMany({ where: { id: r.id, OR: [{ lastSummaryKey: null }, { lastSummaryKey: { not: period.key } }] }, data: { lastSummaryKey: period.key } });
-    if (count === 0) continue;
     const cacheKey = `${period.from.toISOString()}|${period.dueAt.toISOString()}`;
     if (!counted.has(cacheKey)) counted.set(cacheKey, summaryCounts(period.from, period.dueAt));
     const counts = await counted.get(cacheKey)!;
     const key = `mgmt-summary:${r.id}:${period.key}`;
-    if (r.email) {
-      await enqueueEmails(db, [
-        {
-          template: "management.summary",
-          to: r.email,
-          dedupeKey: `${key}:email`,
-          payload: { period: period.label, counts: (Object.keys(SUMMARY_LABELS) as (keyof SummaryCounts)[]).map((k) => ({ label: SUMMARY_LABELS[k], value: counts[k] })) },
-        },
-      ]);
-    }
-    if (whatsappReady && r.contactId && r.phoneVerifiedAt) {
-      await queueTemplateMessage(db, {
-        contactId: r.contactId,
-        applicationId: null,
-        purpose: "management.summary",
-        values: { summaryPeriod: period.label, ...Object.fromEntries(Object.entries(counts).map(([k, v]) => [k, String(v)])) },
-        dedupeKey: `${key}:whatsapp`,
+    // The period is claimed and its deliveries queued together: a failure leaves the period
+    // unclaimed for the next run, never claimed with nothing sent.
+    let claimed: boolean;
+    try {
+      claimed = await db.$transaction(async (tx) => {
+        const { count } = await tx.managementRecipient.updateMany({ where: { id: r.id, OR: [{ lastSummaryKey: null }, { lastSummaryKey: { not: period.key } }] }, data: { lastSummaryKey: period.key } });
+        if (count === 0) return false;
+        if (r.email) {
+          await enqueueEmails(tx, [
+            {
+              template: "management.summary",
+              to: r.email,
+              dedupeKey: `${key}:email`,
+              payload: { period: period.label, counts: (Object.keys(SUMMARY_LABELS) as (keyof SummaryCounts)[]).map((k) => ({ label: SUMMARY_LABELS[k], value: counts[k] })) },
+            },
+          ]);
+        }
+        if (whatsappReady && r.contactId && r.phoneVerifiedAt) {
+          await queueTemplateMessage(tx, {
+            contactId: r.contactId,
+            applicationId: null,
+            purpose: "management.summary",
+            values: { summaryPeriod: period.label, ...Object.fromEntries(Object.entries(counts).map(([k, v]) => [k, String(v)])) },
+            dedupeKey: `${key}:whatsapp`,
+          });
+        }
+        return true;
       });
+    } catch (error) {
+      // One recipient never stops the others: the period stays unclaimed for the next run.
+      log.warn("management.summary_failed", { recipientId: r.id, errorClass: error instanceof Error ? error.name : "unknown" });
+      continue;
     }
+    if (!claimed) continue;
     summaries++;
   }
 

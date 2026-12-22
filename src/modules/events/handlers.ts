@@ -238,6 +238,6 @@ export const EVENT_HANDLERS: HandlerRegistry = {
 };
 
 /** Runs due events through the handlers above (used by the cron job and after each request). */
-export function processDueEvents(options?: { limit?: number; now?: Date }): Promise<EventSummary> {
+export function processDueEvents(options?: { limit?: number; now?: Date; deadline?: number }): Promise<EventSummary> {
   return processEvents(EVENT_HANDLERS, options);
 }

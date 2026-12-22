@@ -50,12 +50,18 @@ export function historyActor(actor: RegistrationActor) {
 /**
  * Applications this actor may work on as their owner. A customer owns what they
  * applied for, including what staff applied for on their behalf, but not while
- * staff are still preparing it as a draft. Staff own the drafts they created;
- * their wider access goes through the staff scope and its permissions.
+ * staff are still preparing it as a draft. Staff own what they applied for; while
+ * corrections are requested on an application staff filed, any staff member may
+ * enter them (the applicant often sends them by phone or email). Their wider
+ * access goes through the staff scope and its permissions.
  */
 export function ownedApplications(actor: RegistrationActor): Prisma.RegistrationApplicationWhereInput {
   if (actor.type === "USER") {
     return { applicantUserId: actor.id, NOT: { AND: [{ createdByAdminId: { not: null } }, { status: "DRAFT" }] } };
+  }
+  if (actor.type === "ADMIN") {
+    // In AND, so callers can still add their own OR (search) next to it.
+    return { AND: [{ OR: [{ createdByAdminId: actor.id }, { createdByAdminId: { not: null }, status: "ACTION_REQUIRED" }] }] };
   }
   return applicationOwner(actor);
 }

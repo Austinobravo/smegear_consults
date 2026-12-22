@@ -15,6 +15,7 @@ export const SERVICE_SLUGS = [
   "trademark",
   "nafdac",
   "export-license",
+  "tin-registration",
 ] as const;
 
 export type ServiceSlug = (typeof SERVICE_SLUGS)[number];
@@ -26,7 +27,8 @@ export type ServiceIcon =
   | "shield-check"
   | "badge-check"
   | "flask"
-  | "ship";
+  | "ship"
+  | "receipt";
 
 export type RequirementGroup = {
   title: string;
@@ -274,6 +276,29 @@ export const serviceCatalogue: readonly ServiceCatalogueEntry[] = [
       {
         title: "Contact director",
         items: ["NIN, BVN and date of birth", "Email and phone number", "Company address"],
+      },
+    ],
+  },
+  {
+    slug: "tin-registration",
+    code: "TIN",
+    name: "Tax Identification Number (TIN) Registration",
+    agency: "Nigeria Revenue Service (NRS), formerly FIRS",
+    icon: "receipt",
+    summary: "Get a Tax Identification Number for your organisation or for yourself.",
+    description: [
+      "A TIN is needed to open a corporate bank account, bid for contracts, file tax returns and obtain many licences, including SCUML and NAFDAC registration.",
+      "We register the TIN for your business, company or NGO from its CAC documents, or for you as an individual from your NIN, and send you the number when it is issued.",
+    ],
+    idealFor: ["Newly registered businesses and companies", "NGOs and associations", "Contractors and suppliers", "Individuals who need a TIN"],
+    requirements: [
+      {
+        title: "For an organisation",
+        items: ["CAC documents (certificate and status report)"],
+      },
+      {
+        title: "For an individual",
+        items: ["Full name and phone number", "NIN", "State of residence"],
       },
     ],
   },

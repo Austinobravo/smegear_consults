@@ -41,7 +41,7 @@ export function Stepper({ steps, current, className }: { steps: readonly Step[];
                   "flex size-8 shrink-0 items-center justify-center rounded-full text-sm font-semibold ring-2",
                   state === "complete" && "bg-brand-700 text-white ring-brand-700",
                   state === "current" && "bg-white text-brand-700 ring-brand-700",
-                  state === "upcoming" && "bg-white text-slate-500 ring-slate-300",
+                  state === "upcoming" && "bg-white text-slate-600 ring-slate-300",
                 )}
               >
                 {state === "complete" ? <Check aria-hidden="true" className="size-4" /> : i + 1}
@@ -49,7 +49,7 @@ export function Stepper({ steps, current, className }: { steps: readonly Step[];
               <span
                 className={cn(
                   "text-sm font-medium",
-                  state === "upcoming" ? "text-slate-500" : "text-slate-900",
+                  state === "upcoming" ? "text-slate-600" : "text-slate-900",
                 )}
               >
                 {step.title}

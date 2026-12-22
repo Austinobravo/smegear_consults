@@ -55,32 +55,37 @@ export type RaiseInput = {
 export async function raiseAlert(input: RaiseInput, now = new Date()): Promise<{ id: string; created: boolean } | null> {
   const db = getDb();
   if (input.onlyIfWanted && (await db.managementRecipient.count({ where: { active: true, immediate: true, alerts: { has: input.type } } })) === 0) return null;
-  const rows = await db.managementAlert.createManyAndReturn({
-    data: [
-      {
-        type: input.type,
-        status: "SENT",
-        applicationId: input.applicationId ?? null,
-        // Automatic reasons can carry text staff typed: long numbers never reach management.
-        reason: redactSensitive(input.reason).slice(0, REASON_MAX),
-        level: input.level ?? null,
-        dedupeKey: input.dedupeKey,
-      },
-    ],
-    skipDuplicates: true,
-    select: { id: true },
+  // The alert and its deliveries are written together: a failure leaves neither, so a retry
+  // (the event's, or the next run's) raises it again rather than finding it "sent" to nobody.
+  const created = await db.$transaction(async (tx) => {
+    const rows = await tx.managementAlert.createManyAndReturn({
+      data: [
+        {
+          type: input.type,
+          status: "SENT",
+          applicationId: input.applicationId ?? null,
+          // Automatic reasons can carry text staff typed: long numbers never reach management.
+          reason: redactSensitive(input.reason).slice(0, REASON_MAX),
+          level: input.level ?? null,
+          dedupeKey: input.dedupeKey,
+        },
+      ],
+      skipDuplicates: true,
+      select: { id: true },
+    });
+    if (rows.length === 0) return null;
+    return { id: rows[0]!.id, reached: await dispatch(tx, rows[0]!.id, now, input.overdueSince ?? null) };
   });
-  if (rows.length === 0) {
+  if (!created) {
     const existing = await db.managementAlert.findUniqueOrThrow({ where: { dedupeKey: input.dedupeKey }, select: { id: true } });
     return { id: existing.id, created: false };
   }
-  await dispatch(rows[0]!.id, now, input.overdueSince ?? null);
-  return { id: rows[0]!.id, created: true };
+  if (created.reached > 0) await scheduleOutboxDelivery();
+  return { id: created.id, created: true };
 }
 
 /** Sends an alert to everyone who wants its type now, and records how many it went to. */
-async function dispatch(alertId: string, now: Date, overdueSince: Date | null): Promise<void> {
-  const db = getDb();
+async function dispatch(db: Prisma.TransactionClient, alertId: string, now: Date, overdueSince: Date | null): Promise<number> {
   const alert = await db.managementAlert.findUniqueOrThrow({
     where: { id: alertId },
     select: {
@@ -128,7 +133,7 @@ async function dispatch(alertId: string, now: Date, overdueSince: Date | null): 
           applicationStatus: status ?? "-",
           staffName: staffName ?? "-",
           overdueDuration: overdue ?? "-",
-          escalationReason: `${title}: ${alert.reason}`,
+          escalationReason: `${title}: ${redactSensitive(alert.reason)}`,
         },
         dedupeKey: `mgmt:${alert.id}:${r.id}:whatsapp`,
       });
@@ -138,7 +143,7 @@ async function dispatch(alertId: string, now: Date, overdueSince: Date | null): 
   }
   const outcome: ManagementAlertStatus = reached > 0 ? "SENT" : "NO_RECIPIENTS";
   await db.managementAlert.update({ where: { id: alert.id }, data: { status: outcome, recipients: reached, sentAt: reached > 0 ? now : null } });
-  if (reached > 0) await scheduleOutboxDelivery();
+  return reached;
 }
 
 // ─── Staff escalations, with approval ────────────────────────────────────────
@@ -221,7 +226,7 @@ export async function decideEscalation(
       where: { id, status: "PENDING_APPROVAL" },
       data: { status: decision === "approve" ? "SENT" : "REJECTED", decidedById: actor.adminId, decidedAt: now, decisionNote: cleanNote?.slice(0, REASON_MAX) ?? null },
     });
-    if (count === 0) return false;
+    if (count === 0) return null;
     await recordAudit(
       {
         actorType: "ADMIN",
@@ -234,10 +239,11 @@ export async function decideEscalation(
       },
       tx,
     );
-    return true;
+    // Approved: queued in the same transaction, so an approval is never recorded without its sending.
+    return decision === "approve" ? await dispatch(tx, id, now, null) : 0;
   });
-  if (!decided) return { ok: false, reason: "decided" };
-  if (decision === "approve") await dispatch(id, now, null);
+  if (decided === null) return { ok: false, reason: "decided" };
+  if (decided > 0) await scheduleOutboxDelivery();
   if (alert.createdById && alert.applicationId) {
     await notifyStaff([
       {

@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 import { linkFrom, waitForMail } from "./support/mailbox";
-import { expectAccessible, pdf, SLOW, staffDevice, staffSession, staffSignIn, watchCsp } from "./support/staff";
+import { changeStatus, expectAccessible, pdf, SLOW, staffDevice, staffSession, staffSignIn, watchCsp } from "./support/staff";
 
 test.skip(Boolean(process.env.E2E_BASE_URL), "needs the e2e server's mail catcher and storage stand-in");
 
@@ -101,6 +101,35 @@ test.describe("staff portal", () => {
     expect(csv.status()).toBe(200);
     expect(csv.headers()["content-type"]).toContain("text/csv");
     expect(await csv.text()).toContain("NORTHERN GRAIN CO");
+
+    // The applicant has no account: when we ask for corrections, staff enter what they send back.
+    await page.goto(`/admin/applications/${applicationId}`);
+    await changeStatus(page, "Under review");
+    await changeStatus(page, "Action required", async () => {
+      await page.getByLabel("Message to the applicant").fill("Please send a clearer CAC certificate.");
+      await page.getByRole("checkbox", { name: "CAC documents" }).check();
+    });
+    await page.getByRole("link", { name: "Enter corrections" }).click();
+    await expect(page).toHaveURL(new RegExp(`/admin/applications/${applicationId}/edit$`), SLOW);
+    await expect(page.getByText("Corrections requested from the applicant")).toBeVisible();
+    await expect(page.getByLabel("Proposed trademark name")).toHaveValue("NORTHERN GRAIN CO");
+    await page.getByRole("button", { name: "Remove cac.pdf" }).click();
+    // The corrections screen also has a review note for this document, so the upload is found by its role.
+    await page.getByRole("button", { name: "CAC documents", exact: true }).setInputFiles(pdf("cac-clear.pdf"));
+    await expect(page.getByRole("button", { name: "Remove cac-clear.pdf" })).toBeVisible(SLOW);
+    await expectAccessible(page);
+    await page.getByRole("button", { name: "Save and continue" }).click();
+    await page.getByRole("button", { name: "Review answers" }).click();
+    await page.getByRole("button", { name: "Submit corrections" }).click();
+    await expect(page).toHaveURL(new RegExp(`/admin/applications/${applicationId}\\?resubmitted=1$`), SLOW);
+    await expect(page.getByText("Corrections submitted")).toBeVisible();
+    await expect(page.getByText("Resubmitted").first()).toBeVisible();
+    // Back to review, then a decision.
+    await changeStatus(page, "Under review");
+    await changeStatus(page, "Approved", async () => {
+      await page.getByLabel("Message to the applicant").fill("All checks passed.");
+    });
+    await expect(page.getByText("Approved").first()).toBeVisible();
     await context.close();
   });
 

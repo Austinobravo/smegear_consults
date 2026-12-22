@@ -51,6 +51,41 @@ async function request(url: string, init: RequestInit & { token: string }): Prom
   return body;
 }
 
+/** Reads a body, stopping as soon as it passes the limit (a declared length is checked first). */
+async function readCapped(response: Response, maxBytes: number): Promise<Uint8Array> {
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await response.body?.cancel().catch(() => {});
+    throw new WhatsAppProviderError("media_too_large", false);
+  }
+  if (!response.body) return new Uint8Array(0);
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new WhatsAppProviderError("media_too_large", false);
+      }
+      chunks.push(value);
+    }
+  } catch (error) {
+    if (error instanceof WhatsAppProviderError) throw error;
+    throw new WhatsAppProviderError("media_download_failed", true);
+  }
+  const data = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    data.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return data;
+}
+
 function messageId(body: unknown): string {
   const id = (body as { messages?: { id?: unknown }[] } | null)?.messages?.[0]?.id;
   if (typeof id !== "string" || !id) throw new WhatsAppProviderError("unexpected_response", true);
@@ -92,8 +127,7 @@ export function createMetaProvider(config: { graphUrl: string; apiVersion: strin
         throw new WhatsAppProviderError("media_download_failed", true);
       }
       if (!response.ok) throw new WhatsAppProviderError("media_download_failed", response.status >= 500);
-      const data = new Uint8Array(await response.arrayBuffer());
-      if (data.byteLength > maxBytes) throw new WhatsAppProviderError("media_too_large", false);
+      const data = await readCapped(response, maxBytes);
       return { data, mime: typeof info.mime_type === "string" ? info.mime_type : "application/octet-stream" };
     },
     async listTemplates() {

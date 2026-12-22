@@ -59,6 +59,10 @@ export const RATE_LIMITS = {
   revealSensitiveActor: { limit: 60, windowSeconds: 60 * 60 },
   /** Customers asking for a code to connect their WhatsApp number. */
   whatsappLinkUser: { limit: 10, windowSeconds: 60 * 60 },
+  /** Customers writing to our team from the portal. */
+  customerMessageUser: { limit: 30, windowSeconds: 10 * 60 },
+  /** Messages kept from one WhatsApp number (unknown numbers land in a queue staff read; files are downloaded and stored). */
+  whatsappInboundContact: { limit: 60, windowSeconds: 60 * 60 },
   /** Admins sending a WhatsApp test message (each one is a real, charged message). */
   whatsappTestActor: { limit: 10, windowSeconds: 60 * 60 },
 } as const satisfies Record<string, RateLimitRule>;

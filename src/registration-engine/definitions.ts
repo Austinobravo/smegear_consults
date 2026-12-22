@@ -5,6 +5,7 @@ import { exportLicenseDefinition } from "./services/export-license";
 import { nafdacDefinition } from "./services/nafdac";
 import { ngoDefinition } from "./services/ngo";
 import { scumlDefinition } from "./services/scuml";
+import { tinDefinition } from "./services/tin";
 import { trademarkDefinition } from "./services/trademark";
 import type { ServiceDefinition } from "./types";
 
@@ -17,6 +18,7 @@ export const serviceDefinitions: Record<ServiceSlug, ServiceDefinition> = {
   trademark: trademarkDefinition,
   nafdac: nafdacDefinition,
   "export-license": exportLicenseDefinition,
+  "tin-registration": tinDefinition,
 };
 
 export function getServiceDefinition(slug: ServiceSlug): ServiceDefinition {

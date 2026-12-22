@@ -10,6 +10,7 @@ import { consumeRateLimit, RATE_LIMITS } from "@/lib/rate-limit";
 import type { RequestMeta } from "@/lib/security/request-meta";
 import { checkWhatsAppConfig } from "@/lib/whatsapp/config";
 import { recordAudit } from "@/modules/audit/audit.service";
+import { maskEmail } from "@/modules/notifications/outbox";
 import { PRIVACY_POLICY_VERSION } from "@/modules/authentication/policy";
 import { uuidv7 } from "@/modules/registrations/ids";
 
@@ -143,18 +144,45 @@ export async function createLinkCode(
  * belong to one account and an account has one number, so an earlier link on either side is
  * replaced. Records consent and audits it.
  */
-export async function redeemLinkCode(tx: Prisma.TransactionClient, code: string, contactId: string, now = new Date()): Promise<{ ok: true; userId: string } | { ok: false }> {
+export async function redeemLinkCode(
+  tx: Prisma.TransactionClient,
+  code: string,
+  contactId: string,
+  now = new Date(),
+): Promise<{ ok: true; userId: string; account: string } | { ok: false }> {
   if (!/^[A-HJ-NP-Z2-9]{8}$/.test(code)) return { ok: false };
-  const row = await tx.whatsAppLinkCode.findUnique({ where: { codeHash: codeHash(code) }, select: { id: true, userId: true, usedAt: true, expiresAt: true, user: { select: { deletedAt: true } } } });
+  const row = await tx.whatsAppLinkCode.findUnique({
+    where: { codeHash: codeHash(code) },
+    select: { id: true, userId: true, usedAt: true, expiresAt: true, user: { select: { deletedAt: true, email: true } } },
+  });
   if (!row || row.usedAt || row.expiresAt <= now || row.user.deletedAt) return { ok: false };
   const { count } = await tx.whatsAppLinkCode.updateMany({ where: { id: row.id, usedAt: null }, data: { usedAt: now } });
   if (count === 0) return { ok: false };
+
+  // A number already connected to another account moves (numbers are recycled), but nothing
+  // queued for the earlier account goes to the new holder, that account loses its consent, and its
+  // holder is told: someone tricked into sending another account's code finds out.
+  const current = await tx.whatsAppContact.findUnique({ where: { id: contactId }, select: { userId: true } });
+  if (current?.userId && current.userId !== row.userId) {
+    const previous = current.userId;
+    await tx.whatsAppMessage.updateMany({ where: { contactId, direction: "OUTBOUND", status: "QUEUED" }, data: { status: "CANCELLED", failureCode: "number_moved" } });
+    await tx.consentRecord.updateMany({ where: { userId: previous, purpose: CONSENT_PURPOSE, withdrawnAt: null }, data: { withdrawnAt: now } });
+    await tx.notification.create({
+      data: {
+        userId: previous,
+        type: "whatsapp.moved",
+        title: "Your WhatsApp number was connected to another account",
+        body: "We will not send WhatsApp updates for your account to that number any more. If this was not you, connect your number again from Notifications.",
+      },
+    });
+    await recordAudit({ actorType: "SYSTEM", actorId: null, action: "whatsapp.number_moved", entityType: "User", entityId: previous, metadata: { toUserId: row.userId } }, tx);
+  }
 
   await tx.whatsAppContact.updateMany({ where: { userId: row.userId, id: { not: contactId } }, data: { userId: null, verifiedAt: null } });
   await tx.whatsAppContact.update({ where: { id: contactId }, data: { userId: row.userId, verifiedAt: now, optedOutAt: null } });
   await tx.consentRecord.create({ data: { userId: row.userId, purpose: CONSENT_PURPOSE, policyVersion: PRIVACY_POLICY_VERSION, grantedAt: now } });
   await recordAudit({ actorType: "USER", actorId: row.userId, action: "whatsapp.connected", entityType: "User", entityId: row.userId }, tx);
-  return { ok: true, userId: row.userId };
+  return { ok: true, userId: row.userId, account: maskEmail(row.user.email) };
 }
 
 /** The customer turns WhatsApp off: the number is unlinked and nothing more is sent to it. */

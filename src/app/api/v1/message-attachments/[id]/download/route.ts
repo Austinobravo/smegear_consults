@@ -9,10 +9,12 @@ import { signStoredFile } from "@/modules/uploads/uploads.service";
 
 /**
  * Redirects (303) to a short-lived signed link for a file sent in a conversation: for the
- * applicant (files on messages they can see) or staff who can open the conversation. Audited.
+ * applicant (files on messages they can see) or staff who can open the conversation and view
+ * documents (`documents.read`). Audited.
  */
+// Applicants send identity documents in chat too: staff need the same permission as for uploaded documents.
 export const GET = defineRoute(
-  { auth: ["customer", "admin"], permission: "registrations.read", params: attachmentParams },
+  { auth: ["customer", "admin"], permission: "documents.read", params: attachmentParams },
   async ({ requestId, actor, params, meta }) => {
     const attachment = await findAttachment(
       actor.kind === "admin" ? { kind: "staff", actor: { adminId: actor.adminId, permissions: actor.permissions } } : { kind: "customer", userId: actor.userId },

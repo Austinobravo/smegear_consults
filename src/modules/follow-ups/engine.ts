@@ -28,6 +28,8 @@ const db = () => getDb();
 const ACTIVE = [...ACTIVE_STATUSES];
 const STALE_LOCK_MS = 10 * 60_000;
 const RETRY_AFTER_ERROR_MS = 15 * 60_000;
+/** The sweep skips an application with a follow-up of the kind opened this recently (see sweep). */
+const SWEEP_SKIP_RECENT_DAYS = 7;
 
 type Snapshot = ApplicationSnapshot & { reference: string; serviceName: string };
 
@@ -346,13 +348,11 @@ async function escalate(task: StepTask, policy: Policy, def: KindDefinition, ctx
 
   const { now } = ctx;
   const next = level < 3 && escalates ? addTime(def.clock, now, policy.escalateAfterMinutes!, ctx.settings.calendar) : null;
-  await db().$transaction(async (tx) => {
-    await tx.escalation.createMany({
-      data: [{ taskId: task.id, applicationId: task.applicationId, level, reason: task.reason, trigger: LEVEL_TRIGGER[level as 1 | 2 | 3], recipients: recipients.length }],
-      skipDuplicates: true,
-    });
-    await tx.followUpTask.updateMany({
-      where: { id: task.id, status: { in: ACTIVE } },
+  // The task is moved first: if it was closed meanwhile (the application completed while this
+  // ran), nothing is recorded and nobody is told.
+  const moved = await db().$transaction(async (tx) => {
+    const { count } = await tx.followUpTask.updateMany({
+      where: { id: task.id, status: { in: ACTIVE }, escalationLevel: task.escalationLevel },
       data: {
         escalationLevel: level,
         nextCheckAt: next,
@@ -361,7 +361,14 @@ async function escalate(task: StepTask, policy: Policy, def: KindDefinition, ctx
         ...(level === 3 ? { priority: "URGENT" } : level === 2 && task.priority !== "URGENT" ? { priority: "HIGH" } : {}),
       },
     });
+    if (count === 0) return false;
+    await tx.escalation.createMany({
+      data: [{ taskId: task.id, applicationId: task.applicationId, level, reason: task.reason, trigger: LEVEL_TRIGGER[level as 1 | 2 | 3], recipients: recipients.length }],
+      skipDuplicates: true,
+    });
+    return true;
   });
+  if (!moved) return;
 
   const where = `${task.application.service.name}, ${task.application.reference}`;
   const notices: Notice[] = recipients.map((adminId) => ({
@@ -412,6 +419,9 @@ async function step(task: StepTask, ctx: RunContext): Promise<void> {
       return;
     }
     const attempt = task.attempts + 1;
+    // Closed since it was picked up (the applicant acted, or the application closed): no reminder.
+    const current = await db().followUpTask.findUnique({ where: { id: task.id }, select: { status: true } });
+    if (!current || !(ACTIVE as string[]).includes(current.status)) return;
     await remindCustomer(task, attempt, def);
     const more = attempt < policy.maxReminders;
     const wait = more ? (policy.repeatAfterMinutes ?? policy.firstAfterMinutes) : policy.escalateAfterMinutes;
@@ -450,8 +460,9 @@ export type FollowUpSummary = { opened: number; closed: number; stepped: number;
 const OPEN_APPLICATION: Prisma.RegistrationApplicationWhereInput["status"] = { in: ["SUBMITTED", "UNDER_REVIEW", "ACTION_REQUIRED", "RESUBMITTED", "APPROVED"] };
 
 /** Applications whose state calls for a follow-up of a kind they do not have open. */
-async function sweep(ctx: RunContext, limit: number): Promise<Reassessed> {
+async function sweep(ctx: RunContext, limit: number, deadline?: number): Promise<Reassessed> {
   const horizon = new Date(ctx.now.getTime() - DRAFT_REMINDER_HORIZON_DAYS * 86_400_000);
+  const recent = new Date(ctx.now.getTime() - SWEEP_SKIP_RECENT_DAYS * 86_400_000);
   const candidates: [FollowUpKind, Prisma.RegistrationApplicationWhereInput][] = [
     ["UNASSIGNED", { status: OPEN_APPLICATION, assignedAdminId: null }],
     ["REVIEW_PENDING", { status: { in: ["SUBMITTED", "RESUBMITTED"] }, assignedAdminId: { not: null } }],
@@ -478,7 +489,10 @@ async function sweep(ctx: RunContext, limit: number): Promise<Reassessed> {
   for (const [kind, where] of candidates) {
     if (!ctx.settings.enabledAnywhere(kind)) continue;
     const rows = await db().registrationApplication.findMany({
-      where: { ...where, deletedAt: null, followUps: { none: { kind, status: { in: ACTIVE } } } },
+      // Not ones with an open follow-up of this kind, nor one opened in the last week: an
+      // episode closed by hand is not reopened, and without this it would be looked at again
+      // every run. Domain events reassess an application as soon as anything changes.
+      where: { ...where, deletedAt: null, followUps: { none: { kind, OR: [{ status: { in: ACTIVE } }, { createdAt: { gte: recent } }] } } },
       select: { id: true },
       orderBy: { updatedAt: "desc" },
       take: limit,
@@ -487,9 +501,15 @@ async function sweep(ctx: RunContext, limit: number): Promise<Reassessed> {
   }
   const total: Reassessed = { opened: 0, closed: 0 };
   for (const id of ids) {
-    const r = await reassessApplication(id, { now: ctx.now, settings: ctx.settings });
-    total.opened += r.opened;
-    total.closed += r.closed;
+    if (deadline !== undefined && Date.now() > deadline) break;
+    // One application that cannot be assessed never stops the others, or the rest of the run.
+    try {
+      const r = await reassessApplication(id, { now: ctx.now, settings: ctx.settings });
+      total.opened += r.opened;
+      total.closed += r.closed;
+    } catch (error) {
+      log.warn("follow_ups.sweep_failed", { applicationId: id, errorClass: error instanceof Error ? error.name : "unknown" });
+    }
   }
   return total;
 }
@@ -499,10 +519,10 @@ async function sweep(ctx: RunContext, limit: number): Promise<Reassessed> {
  * a conditional update, so overlapping runs never act twice). Errors put a follow-up back
  * 15 minutes; they never stop the run.
  */
-export async function runFollowUps({ now = new Date(), limit = 50 }: { now?: Date; limit?: number } = {}): Promise<FollowUpSummary> {
+export async function runFollowUps({ now = new Date(), limit = 50, deadline }: { now?: Date; limit?: number; deadline?: number } = {}): Promise<FollowUpSummary> {
   const ctx: RunContext = { now, settings: await loadFollowUpSettings(), managers: new Map() };
   const summary: FollowUpSummary = { opened: 0, closed: 0, stepped: 0, failed: 0 };
-  const swept = await sweep(ctx, 200);
+  const swept = await sweep(ctx, 200, deadline);
   summary.opened += swept.opened;
   summary.closed += swept.closed;
 
@@ -514,6 +534,7 @@ export async function runFollowUps({ now = new Date(), limit = 50 }: { now?: Dat
     select: { id: true, applicationId: true },
   });
   for (const { id, applicationId } of due) {
+    if (deadline !== undefined && Date.now() > deadline) break;
     const claimed = await db().followUpTask.updateMany({ where: { id, lockedAt: null, nextCheckAt: { lte: now }, status: { in: ACTIVE } }, data: { lockedAt: now } });
     if (claimed.count === 0) continue;
     try {

@@ -889,7 +889,6 @@ model DomainEvent {
 
   @@index([status, nextAttemptAt])
   @@index([applicationId, createdAt])
-  @@index([type, createdAt])
   @@map("domain_events")
 }
 
@@ -1487,6 +1486,9 @@ model WhatsAppMessage {
   @@index([contactId, createdAt])
   @@index([applicationId, createdAt])
   @@index([direction, applicationId, dismissedAt, createdAt])
+  /// The deliveries page and the operations report: newest first, all or by status.
+  @@index([direction, createdAt])
+  @@index([direction, status, createdAt])
   @@map("whatsapp_messages")
 }
 
@@ -1539,6 +1541,9 @@ model Notification {
 
   @@index([userId, readAt, createdAt])
   @@index([adminId, readAt, createdAt])
+  /// Notice lists, newest first (all, read or not).
+  @@index([userId, createdAt])
+  @@index([adminId, createdAt])
   @@map("notifications")
 }
 
@@ -1561,6 +1566,9 @@ model EmailOutbox {
   updatedAt     DateTime    @updatedAt
 
   @@index([status, nextAttemptAt])
+  /// The deliveries page: newest first, all or by status.
+  @@index([createdAt])
+  @@index([status, createdAt])
   @@map("email_outbox")
 }
 
@@ -1688,6 +1696,8 @@ model FollowUpTask {
   @@index([assignedAdminId, status, dueAt])
   @@index([status, dueAt])
   @@index([applicationId, status])
+  /// The "closed" view: recently completed, newest first.
+  @@index([completedAt])
   @@map("follow_up_tasks")
 }
 

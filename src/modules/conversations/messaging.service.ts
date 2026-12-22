@@ -516,14 +516,21 @@ export async function updateConversation(
 // ─── The staff inbox ─────────────────────────────────────────────────────────
 
 
-/** Conversations with customer messages this staff member has not read. */
-async function unreadConversationIds(adminId: string): Promise<string[]> {
+/**
+ * Open conversations this staff member can see with customer messages they have not read.
+ * Open only (a customer's message reopens a conversation), and filtered in the database, so the
+ * list stays as small as the work in hand however much history there is.
+ */
+async function unreadConversationIds(actor: StaffActor): Promise<string[]> {
   const rows = await getDb().$queryRaw<{ id: string }[]>`
     SELECT c.id
     FROM conversations c
-    LEFT JOIN conversation_read_states r ON r."conversationId" = c.id AND r."adminId" = ${adminId}
-    WHERE c."lastCustomerMessageAt" IS NOT NULL
-      AND (r."lastReadAt" IS NULL OR c."lastCustomerMessageAt" > r."lastReadAt")`;
+    JOIN registration_applications a ON a.id = c."applicationId" AND a."deletedAt" IS NULL
+    LEFT JOIN conversation_read_states r ON r."conversationId" = c.id AND r."adminId" = ${actor.adminId}
+    WHERE c.status = 'OPEN'
+      AND c."lastCustomerMessageAt" IS NOT NULL
+      AND (r."lastReadAt" IS NULL OR c."lastCustomerMessageAt" > r."lastReadAt")
+      ${canSeeAll(actor) ? Prisma.empty : Prisma.sql`AND a."assignedAdminId" = ${actor.adminId}`}`;
   return rows.map((r) => r.id);
 }
 
@@ -563,7 +570,7 @@ async function viewWhere(actor: StaffActor, view: InboxView): Promise<Prisma.Con
     case "unassigned":
       return { status: "OPEN", application: { assignedAdminId: null } };
     case "unread":
-      return { id: { in: await unreadConversationIds(actor.adminId) } };
+      return { id: { in: await unreadConversationIds(actor) } };
     case "awaiting_customer":
       return { status: "OPEN", awaiting: "CUSTOMER" };
     case "resolved":
@@ -619,13 +626,12 @@ export async function listInbox(actor: StaffActor, filters: { view: InboxView; q
 export async function inboxCounts(actor: StaffActor): Promise<{ needsReply: number; unread: number; mineNeedsReply: number }> {
   const db = getDb();
   const visible = { lastMessageAt: { not: null }, application: staffApplications(actor) } satisfies Prisma.ConversationWhereInput;
-  const unreadIds = await unreadConversationIds(actor.adminId);
-  const [needsReply, unread, mineNeedsReply] = await Promise.all([
+  const [needsReply, unreadIds, mineNeedsReply] = await Promise.all([
     db.conversation.count({ where: { ...visible, status: "OPEN", awaiting: "STAFF" } }),
-    unreadIds.length > 0 ? db.conversation.count({ where: { ...visible, id: { in: unreadIds } } }) : Promise.resolve(0),
+    unreadConversationIds(actor),
     db.conversation.count({ where: { lastMessageAt: { not: null }, status: "OPEN", awaiting: "STAFF", application: { deletedAt: null, assignedAdminId: actor.adminId } } }),
   ]);
-  return { needsReply, unread, mineNeedsReply };
+  return { needsReply, unread: unreadIds.length, mineNeedsReply };
 }
 
 // ─── Attachments ─────────────────────────────────────────────────────────────

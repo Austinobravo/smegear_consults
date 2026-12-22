@@ -301,8 +301,8 @@ export function UnmatchedActions({ id, from }: { id: string; from: string }) {
             <DialogHeader>
               <DialogTitle>File under an application</DialogTitle>
               <DialogDescription>
-                The message appears in that application&rsquo;s conversation. This gives the sender no access to anything: check the message really is about that
-                application.
+                The message (and any file) is added to that application&rsquo;s conversation as an internal note: the applicant does not see it unless you pass it on.
+                This gives the sender no access to anything.
               </DialogDescription>
             </DialogHeader>
             <Field id={`ref-${id}`} label="Application reference" required error={error}>

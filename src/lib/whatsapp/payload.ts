@@ -141,3 +141,8 @@ export function advances(current: DeliveryStatus, next: DeliveryStatus): boolean
   if (next === "FAILED") return RANK[current] < RANK.DELIVERED;
   return RANK[next] > RANK[current];
 }
+
+/** The statuses `next` may replace: for conditional updates, so a slower writer never moves a status back. */
+export function replaceableBy(next: DeliveryStatus): DeliveryStatus[] {
+  return (Object.keys(RANK) as DeliveryStatus[]).filter((current) => advances(current, next));
+}

@@ -59,7 +59,7 @@ export type ProcessSummary = { claimed: number; sent: number; retrying: number; 
  * Delivers due emails. Each row is claimed with a conditional update, so any
  * number of workers can run at once without sending the same row twice.
  */
-export async function processOutbox({ limit = 25, now = new Date() }: { limit?: number; now?: Date } = {}): Promise<ProcessSummary> {
+export async function processOutbox({ limit = 25, now = new Date(), deadline }: { limit?: number; now?: Date; deadline?: number } = {}): Promise<ProcessSummary> {
   const db = getDb();
   const workerId = randomUUID();
   const staleBefore = new Date(now.getTime() - STALE_CLAIM_MINUTES * 60_000);
@@ -79,6 +79,8 @@ export async function processOutbox({ limit = 25, now = new Date() }: { limit?: 
   const base = getEnv().APP_BASE_URL.replace(/\/$/, "");
 
   for (const candidate of candidates) {
+    // Out of time: the rest wait for the next run.
+    if (deadline !== undefined && Date.now() > deadline) break;
     const { count } = await db.emailOutbox.updateMany({
       where: { id: candidate.id, status: candidate.status, attempts: candidate.attempts },
       data: { status: "SENDING", lockedAt: now, lockedBy: workerId, attempts: { increment: 1 } },
@@ -87,15 +89,24 @@ export async function processOutbox({ limit = 25, now = new Date() }: { limit?: 
     summary.claimed++;
     const attempt = candidate.attempts + 1;
     const mine = { id: candidate.id, lockedBy: workerId };
+    // A stale claim means a worker died sending it. Past the limit it stops here, so one email
+    // that kills its worker cannot hold the front of the queue for ever.
+    if (candidate.status === "SENDING" && attempt > MAX_ATTEMPTS) {
+      await db.emailOutbox.updateMany({ where: mine, data: { status: "DEAD", lastError: "INTERRUPTED", lockedAt: null, lockedBy: null } });
+      log.warn("outbox.attempt_failed", { outboxId: candidate.id, attempt, code: "INTERRUPTED", gaveUp: true, retryInMinutes: null });
+      summary.dead++;
+      continue;
+    }
 
-    const row = await db.emailOutbox.findUniqueOrThrow({ where: { id: candidate.id }, select: { template: true, toEmail: true, payload: true } });
+    const row = await db.emailOutbox.findUnique({ where: { id: candidate.id }, select: { template: true, toEmail: true, payload: true } });
+    if (!row) continue;
     let rendered;
     try {
       rendered = renderTemplate(row.template, row.payload, { base });
     } catch (error) {
-      if (!(error instanceof InvalidPayloadError)) throw error;
-      await db.emailOutbox.updateMany({ where: mine, data: { status: "DEAD", lastError: "INVALID_PAYLOAD", lockedAt: null, lockedBy: null } });
-      log.warn("outbox.invalid_payload", { outboxId: candidate.id, template: row.template });
+      const invalid = error instanceof InvalidPayloadError;
+      await db.emailOutbox.updateMany({ where: mine, data: { status: "DEAD", lastError: invalid ? "INVALID_PAYLOAD" : "RENDER_FAILED", lockedAt: null, lockedBy: null } });
+      log.warn("outbox.invalid_payload", { outboxId: candidate.id, template: row.template, errorClass: invalid ? "InvalidPayloadError" : ((error as Error)?.name ?? "Error") });
       summary.dead++;
       continue;
     }

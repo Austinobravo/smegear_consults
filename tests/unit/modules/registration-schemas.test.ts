@@ -42,6 +42,14 @@ const VARIANTS: { slug: ServiceSlug; name: string; overrides?: (v: FormValues) =
       product.nafdacNumber = "a1-1234";
     },
   },
+  {
+    slug: "tin-registration",
+    name: "organisation",
+    overrides: (v) => {
+      v.applicantType = "organization";
+      v.cacDocuments = ["0190a3c2-5b7e-7c3d-9f2e-1a2b3c4d5e6f"];
+    },
+  },
 ];
 
 const schemaAccepts = (slug: ServiceSlug, values: FormValues) =>
@@ -189,6 +197,19 @@ describe("service rules", () => {
     expect(issuesFor("trademark", withoutLogo)).toEqual(["logo"]);
     withoutLogo.hasLogo = "no";
     expect(issuesFor("trademark", withoutLogo)).toEqual([]);
+  });
+
+  it("asks an organisation for CAC documents and an individual for name, phone, NIN and state", () => {
+    const individual = registrationFixture("tin-registration").values;
+    delete individual.state;
+    individual.nin = "123";
+    expect(issuesFor("tin-registration", individual).sort()).toEqual(["nin", "state"]);
+
+    // Switching to an organisation drops the individual's answers and needs the CAC documents instead.
+    const organisation: FormValues = { ...registrationFixture("tin-registration").values, applicantType: "organization" };
+    expect(issuesFor("tin-registration", organisation)).toEqual(["cacDocuments"]);
+    const result = validateSubmission("tin-registration", { ...organisation, cacDocuments: ["0190a3c2-5b7e-7c3d-9f2e-1a2b3c4d5e6f"] });
+    expect(result.ok && result.data).toEqual({ applicantType: "organization", cacDocuments: ["0190a3c2-5b7e-7c3d-9f2e-1a2b3c4d5e6f"] });
   });
 
   it("checks NAFDAC dates, renewal numbers and ingredient order", () => {

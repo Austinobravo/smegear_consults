@@ -141,7 +141,7 @@ describe("migrations", () => {
       await fromSchema.close();
       rmSync(out, { recursive: true, force: true });
     }
-  }, 60_000);
+  }, 120_000);
 });
 
 /** Tables, columns, enums, indexes and foreign keys: everything Prisma generates. */

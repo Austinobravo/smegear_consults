@@ -13,6 +13,7 @@ import {
 } from "@/modules/registrations/applications.service";
 import { REFERENCE_PATTERN } from "@/modules/registrations/reference";
 import { type ServiceSlug, SERVICE_SLUGS } from "@/registration-engine/catalogue";
+import { getServiceDefinition } from "@/registration-engine/definitions";
 import type { FormValues } from "@/registration-engine/types";
 
 import { type FixtureUpload, registrationFixture } from "../../support/registration-fixtures";
@@ -90,7 +91,7 @@ describe("registration applications", () => {
       expect(application.status).toBe("SUBMITTED");
       expect(application.submittedAt).not.toBeNull();
       expect(application.draftData).toBeNull();
-      expect(application.definitionVersion.version).toBe(2);
+      expect(application.definitionVersion.version).toBe(getServiceDefinition(slug).version);
       expect(application.statusHistory.map((h) => [h.fromStatus, h.toStatus])).toEqual([
         [null, "DRAFT"],
         ["DRAFT", "SUBMITTED"],
@@ -256,6 +257,33 @@ describe("registration applications", () => {
       reason: "invalid_uploads",
     });
   }, 90_000);
+
+  it("files a TIN for an organisation from its CAC documents alone, and for an individual from their details", async () => {
+    // The individual's answers are dropped once it is for an organisation, which needs its CAC documents.
+    const organisation = await readyToSubmit("tin-registration", (v) => {
+      v.applicantType = "organization";
+    });
+    const { applicationId, version } = organisation.draft;
+    expect(await submitApplication(organisation.actor, { applicationId, version })).toMatchObject({ ok: false, reason: "invalid", issues: [{ path: "cacDocuments" }] });
+    const cacDocument = { id: randomUUID(), mime: "application/pdf", kinds: ["pdf"] as const };
+    await stage(organisation.actor, [cacDocument]);
+    const values = { ...organisation.values, cacDocuments: [cacDocument.id] };
+    expect(await submitApplication(organisation.actor, { applicationId, version, values })).toMatchObject({ ok: true, documents: 1 });
+    const id = organisation.draft.applicationId;
+    expect(await t.prisma.person.count({ where: { applicationId: id } })).toBe(0);
+    expect(await t.prisma.registrationResponse.findMany({ where: { applicationId: id }, select: { fieldKey: true, value: true } })).toEqual([
+      { fieldKey: "applicantType", value: "organization" },
+    ]);
+    expect(await t.prisma.registrationDocument.findMany({ where: { applicationId: id }, select: { documentType: true } })).toEqual([{ documentType: "cac_document" }]);
+
+    const individual = await readyToSubmit("tin-registration");
+    expect(await submitApplication(individual.actor, { applicationId: individual.draft.applicationId, version: individual.draft.version })).toMatchObject({ ok: true, documents: 0 });
+    const person = await t.prisma.person.findFirstOrThrow({ where: { applicationId: individual.draft.applicationId } });
+    expect(person).toMatchObject({ fullName: "Amina Bello", phone: "+2348031234567" });
+    expect(person.nin).not.toContain("52345678901");
+    const state = await t.prisma.registrationResponse.findFirstOrThrow({ where: { applicationId: individual.draft.applicationId, fieldKey: "state" } });
+    expect(state.value).toBe("Adamawa");
+  }, 60_000);
 
   it("returns field issues for invalid answers and leaves the draft untouched", async () => {
     const { actor, draft } = await readyToSubmit("scuml", (v) => {

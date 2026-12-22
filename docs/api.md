@@ -157,6 +157,7 @@ When the agency has registered the business, staff mark the registration `COMPLE
 | `trademark` | `trademark_acknowledgement`, `trademark_certificate` |
 | `nafdac` | `nafdac_certificate` |
 | `export-license` | `export_certificate` |
+| `tin-registration` | `tin_certificate` (certificate or confirmation) |
 | Any service | `other_document` (there may be several) |
 
 Staff can attach these as soon as a registration is `APPROVED`, so some may appear before `COMPLETED`;

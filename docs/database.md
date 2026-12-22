@@ -116,7 +116,7 @@ and `(createdAt)`. Deleted after 30 days. Table `api_request_logs`.
 ## 3. Catalogue
 
 **RegistrationService**: `slug` (unique: `scuml`, `ngo-church-mosque-association`, `trademark`,
-`export-license`, `nafdac`, `cac-business-name`, `cac-company`), `code` (3 letters, used in references),
+`export-license`, `nafdac`, `cac-business-name`, `cac-company`, `tin-registration`), `code` (3 letters, used in references),
 `name`, `summary`, `description`, `isActive`, `displayOrder`, `currentVersion`. Pricing columns are added
 later without touching the engine.
 
@@ -339,6 +339,13 @@ status history and audit entries). The period must be confirmed with the busines
 | UploadMetadata | `Upload` |
 | (additional) | `UserSession`, `AdminSession`, `GuestApplicant`, `BusinessDetail`, `ProposedName`, `BankAccount`, `CorrectionRequest/Item`, `ApplicationNote`, `IdempotencyRecord`, `RateLimitBucket`, `ConsentRecord`, `DataSubjectRequest` |
 
+`20261225000000_hardening_indexes` (communications Phase 8) adds indexes for the deliveries page (`email_outbox`
+by `createdAt` and `(status, createdAt)`; `whatsapp_messages` by `(direction, createdAt)` and
+`(direction, status, createdAt)`), notice lists (`notifications` by `(userId, createdAt)` and `(adminId, createdAt)`),
+the closed follow-ups view (`follow_up_tasks.completedAt`), and two partial indexes: webhook deliveries still to
+handle (`receivedAt WHERE status <> 'DONE'`) and locked follow-ups (`lockedAt WHERE lockedAt IS NOT NULL`). It drops
+`domain_events(type, createdAt)`, which nothing reads. No data changes; rollback in its header.
+
 ## 9. Migration practice
 
 - `prisma migrate dev` locally. `prisma migrate deploy` in CI/CD; never `db push` against shared databases.
@@ -361,7 +368,7 @@ status history and audit entries). The period must be confirmed with the busines
   - Each envelope is bound to `table.column:rowId` as additional authenticated data, so a ciphertext copied into another row or column fails to decrypt.
   - Implementation: `src/lib/crypto/encryption.ts`.
 - **Blind indexes:** HMAC-SHA256 over digits-only identity numbers, separated by domain (`nin`, `bvn`).
-- **Seed** (`prisma/seed.ts`): permissions, system roles and the seven services, with definition version 1.
+- **Seed** (`prisma/seed.ts`): permissions, system roles and the eight services, each with its current definition version.
   - It is idempotent.
   - It creates no users and no credentials.
 - **Testing without a database server:** `tests/integration/db` uses PGlite (PostgreSQL compiled to WebAssembly, running in the test process). It:

@@ -74,6 +74,7 @@ async function Conversation({ params }: { params: PageProps<"/admin/communicatio
             canNote={canNote}
             replyBlockedReason={conversation.channelNote}
             whatsapp={whatsapp}
+            canOpenFiles={admin.permissions.has("documents.read")}
             emptyText={conversation.canMessageCustomer ? "No messages yet. Write to the applicant below." : "No notes yet."}
           />
           {!canReply ? <p className="text-sm text-slate-600">You can read this conversation. Replying needs permission to message applicants.</p> : null}

@@ -96,6 +96,7 @@ describe("notification templates", () => {
     expect(redactSensitive("account 0123 456 789 at GTBank")).toBe("account [number removed] at GTBank");
     expect(redactSensitive("call +234 803 123 4567")).toBe("call [number removed]");
     expect(redactSensitive("upload 2 documents by 2026-12-20")).toBe("upload 2 documents by 2026-12-20");
+    expect(redactSensitive("BVN 223.344.556.67 or 123/456/789/01")).toBe("BVN [number removed] or [number removed]");
     const email = renderTemplate("application.action_required", { ...base, reason: "BVN 22233344455 is invalid" }, urls);
     expect(email.html + email.text).not.toContain("22233344455");
   });

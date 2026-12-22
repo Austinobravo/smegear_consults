@@ -125,6 +125,11 @@ async function ApplicationContent({ params, searchParams }: { params: Promise<{ 
       </Link>
 
       {query.amended ? <Alert variant="success" title="Answers updated">The change is recorded in the audit log.</Alert> : null}
+      {query.resubmitted ? (
+        <Alert variant="success" title="Corrections submitted">
+          The application is back as resubmitted: move it to under review to check the changes.
+        </Alert>
+      ) : null}
       {query.submitted ? <Alert variant="success" title="Application submitted">The applicant has been emailed that we applied for them.</Alert> : null}
 
       <Reveal y={16} className="flex flex-col gap-4 rounded-3xl bg-white p-5 shadow-xs ring-1 ring-slate-200 sm:p-6">
@@ -155,6 +160,14 @@ async function ApplicationContent({ params, searchParams }: { params: Promise<{ 
                 <Link href={`/admin/applications/${id}/edit`}>
                   <Pencil aria-hidden="true" />
                   Continue draft
+                </Link>
+              </Button>
+            ) : null}
+            {application.status === "ACTION_REQUIRED" && context.createdByAdminId && can("registrations.create_on_behalf") && can("registrations.reveal_sensitive") ? (
+              <Button asChild variant="accent">
+                <Link href={`/admin/applications/${id}/edit`}>
+                  <Pencil aria-hidden="true" />
+                  Enter corrections
                 </Link>
               </Button>
             ) : null}

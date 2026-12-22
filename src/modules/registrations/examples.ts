@@ -133,6 +133,13 @@ const ANSWERS: Record<ServiceSlug, () => FormValues> = {
     nin: "32345678901",
     bvn: "42345678901",
   }),
+  "tin-registration": () => ({
+    applicantType: "individual",
+    fullName: "Amina Bello",
+    phone: "0803 123 4567",
+    nin: "52345678901",
+    state: "Adamawa",
+  }),
 };
 
 /** A fresh copy of a service's example answers, without file answers. */

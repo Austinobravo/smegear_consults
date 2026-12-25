@@ -7,6 +7,7 @@ import { redirect } from "next/navigation";
 import type { FormState } from "@/app/(site)/(auth)/actions";
 import { adminSignIn, adminSignOut } from "@/lib/auth/admin";
 import { isSecureDeployment } from "@/lib/auth/shared";
+import { BREACHED_PASSWORD_MESSAGE } from "@/lib/security/breached-passwords";
 import { requestMetaFromHeaders } from "@/lib/security/request-meta";
 import { completePasswordSetup } from "@/modules/administration/staff-management.service";
 import { ADMIN_OTP, resendAdminCode, startAdminChallenge } from "@/modules/authentication/admin-auth.service";
@@ -38,7 +39,11 @@ export async function adminPasswordAction(_: FormState, formData: FormData): Pro
           ? "Too many attempts. Please wait a few minutes and try again."
           : result.reason === "delivery_failed"
             ? "We could not send your sign-in code just now. Please try again in a few minutes."
-            : "The email address or password is not correct.",
+            : result.reason === "password_breached"
+              ? result.linkSent
+                ? "Your password has appeared in a data breach on another website, so it can no longer be used here. We have emailed you a link to choose a new one."
+                : "Your password has appeared in a data breach on another website, so it can no longer be used here. We could not email you a link just now: ask a staff manager to send you a password link."
+              : "The email address or password is not correct.",
       values,
     };
   }
@@ -117,6 +122,9 @@ export async function adminSetPasswordAction(_: FormState, formData: FormData): 
     return { status: "error", message: "Check the highlighted fields.", fieldErrors };
   }
   const result = await completePasswordSetup(parsed.data.token, parsed.data.password, await meta());
+  if (!result.ok && result.reason === "breached_password") {
+    return { status: "error", message: "Please choose a different password.", fieldErrors: { password: BREACHED_PASSWORD_MESSAGE } };
+  }
   if (!result.ok) {
     return { status: "error", message: "This link has expired or was already used. Ask a staff manager to send you a new one." };
   }

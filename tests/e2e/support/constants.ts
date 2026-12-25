@@ -17,6 +17,9 @@ export const E2E_WHATSAPP = {
   businessNumber: "+2348000000001",
 } as const;
 
+/** The e2e stand-in for the breach service (Have I Been Pwned's range API) lists only this password. */
+export const E2E_BREACHED_PASSWORD = "e2e breached passphrase 1";
+
 export function e2eAdmin(project: string, purpose: (typeof E2E_ADMIN_PURPOSES)[number] = "signin") {
   return {
     email: `e2e.admin.${project}${purpose === "signin" ? "" : `.${purpose}`}@smegear.test`,

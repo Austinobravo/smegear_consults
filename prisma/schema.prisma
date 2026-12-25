@@ -292,6 +292,9 @@ model User {
   failedLoginCount Int       @default(0)
   lockedUntil      DateTime?
   lastLoginAt      DateTime?
+  /// Set at sign-in when the password appears in a known data breach (checked in memory, never
+  /// stored); cleared when the password is reset. Drives the "change your password" notice.
+  passwordBreachedAt DateTime?
   deletedAt        DateTime?
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt

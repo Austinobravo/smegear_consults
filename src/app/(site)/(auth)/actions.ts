@@ -8,6 +8,7 @@ import type { z } from "@/lib/zod";
 import { customerSignIn, customerSignOut } from "@/lib/auth/customer";
 import { safeRedirectPath } from "@/lib/auth/shared";
 import { getCustomer, requireCustomer } from "@/lib/auth/session";
+import { BREACHED_PASSWORD_MESSAGE } from "@/lib/security/breached-passwords";
 import { requestMetaFromHeaders } from "@/lib/security/request-meta";
 import {
   forgotPasswordSchema,
@@ -16,6 +17,7 @@ import {
   resetPasswordSchema,
 } from "@/modules/authentication/auth.schema";
 import {
+  getCustomerProfile,
   registerCustomer,
   requestPasswordReset,
   resendVerificationEmail,
@@ -63,6 +65,9 @@ export async function registerAction(_: FormState, formData: FormData): Promise<
     return { status: "error", message: "Please correct the highlighted fields.", fieldErrors: fieldErrors(parsed.error), values };
   }
   const result = await registerCustomer(parsed.data, await meta());
+  if (!result.ok && result.reason === "breached_password") {
+    return { status: "error", message: "Please choose a different password.", fieldErrors: { password: BREACHED_PASSWORD_MESSAGE }, values };
+  }
   if (!result.ok) return { status: "error", message: THROTTLED, values };
   redirect(`/register/check-email`);
 }
@@ -114,6 +119,9 @@ export async function resetPasswordAction(_: FormState, formData: FormData): Pro
     return { status: "error", fieldErrors: errors };
   }
   const result = await resetPassword(parsed.data.token, parsed.data.password, await meta());
+  if (!result.ok && result.reason === "breached_password") {
+    return { status: "error", fieldErrors: { password: BREACHED_PASSWORD_MESSAGE } };
+  }
   if (!result.ok) {
     return { status: "error", message: "This reset link has expired or has already been used. Please request a new one." };
   }
@@ -127,6 +135,16 @@ export async function verifyEmailAction(_: FormState, formData: FormData): Promi
     return { status: "error", message: "This confirmation link has expired or has already been used." };
   }
   redirect((await getCustomer()) ? "/account?verified=1" : "/login?verified=1");
+}
+
+/** From the "your password was in a breach" notice: emails the signed-in customer a reset link. */
+export async function breachedPasswordLinkAction(): Promise<FormState> {
+  const customer = await requireCustomer();
+  const profile = await getCustomerProfile(customer.userId);
+  if (!profile) return { status: "error", message: "Please sign in again." };
+  const result = await requestPasswordReset(profile.email, await meta());
+  if (!result.ok) return { status: "error", message: THROTTLED };
+  return { status: "success", message: `We have emailed a link to ${profile.email}. It expires in 30 minutes.` };
 }
 
 export async function resendVerificationAction(): Promise<FormState> {

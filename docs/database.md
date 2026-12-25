@@ -346,6 +346,11 @@ the closed follow-ups view (`follow_up_tasks.completedAt`), and two partial inde
 handle (`receivedAt WHERE status <> 'DONE'`) and locked follow-ups (`lockedAt WHERE lockedAt IS NOT NULL`). It drops
 `domain_events(type, createdAt)`, which nothing reads. No data changes; rollback in its header.
 
+`20261226000000_password_breach_flag` adds `users.passwordBreachedAt` (nullable): set at sign-in when the
+customer's password appears in a known data breach, cleared when they reset it, and used only for the "please
+change your password" notice. The password itself is checked in memory and never stored. Additive; rollback in
+its header.
+
 ## 9. Migration practice
 
 - `prisma migrate dev` locally. `prisma migrate deploy` in CI/CD; never `db push` against shared databases.

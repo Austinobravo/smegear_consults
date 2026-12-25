@@ -187,7 +187,7 @@ describe("password reset", () => {
     const token = tokenFrom(t.lastMailTo(email));
     const newPassword = "a brand new phrase to use";
     expect(await resetPassword(token, newPassword, uniqueMeta())).toEqual({ ok: true });
-    expect(await resetPassword(token, "yet another phrase here", uniqueMeta())).toEqual({ ok: false });
+    expect(await resetPassword(token, "yet another phrase here", uniqueMeta())).toEqual({ ok: false, reason: "invalid_link" });
 
     expect(await validateCustomerSession(session.sessionId)).toBeNull();
     expect(t.lastMailTo(email).subject).toMatch(/password was changed/i);
@@ -204,7 +204,7 @@ describe("password reset", () => {
   it("does not accept a verification token as a reset token", async () => {
     const { email } = await registered();
     const verifyToken = tokenFrom(t.lastMailTo(email));
-    expect(await resetPassword(verifyToken, "a brand new phrase to use", uniqueMeta())).toEqual({ ok: false });
+    expect(await resetPassword(verifyToken, "a brand new phrase to use", uniqueMeta())).toEqual({ ok: false, reason: "invalid_link" });
   });
 
   it("limits how many emails one account can trigger", async () => {

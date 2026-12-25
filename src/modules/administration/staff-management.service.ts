@@ -6,8 +6,9 @@ import { generateToken, hashPassword, keyed } from "@/lib/crypto";
 import { getDb } from "@/lib/db/client";
 import { getEnv } from "@/lib/env";
 import { deliverNow } from "@/lib/mailer";
-import { staffInviteEmail } from "@/lib/mailer/templates";
+import { staffInviteEmail, staffPasswordBreachedEmail } from "@/lib/mailer/templates";
 import { ALL_PERMISSIONS, effectivePermissions, type Permission, type RoleKey } from "@/lib/rbac/permissions";
+import { passwordBreachStatus } from "@/lib/security/breached-passwords";
 import type { RequestMeta } from "@/lib/security/request-meta";
 import { releaseAssignments } from "@/modules/assignments/assignment.service";
 import { recordAudit } from "@/modules/audit/audit.service";
@@ -133,7 +134,11 @@ async function otherManagers(tx: Prisma.TransactionClient, excludingId: string):
 }
 
 /** Emails a one-time link to choose a password, replacing any earlier link. */
-async function sendPasswordLinkTo(admin: { id: string; email: string; fullName: string }, invitedBy: string): Promise<boolean> {
+async function sendPasswordLinkTo(
+  admin: { id: string; email: string; fullName: string },
+  invitedBy: string,
+  why: "invite" | "breached" = "invite",
+): Promise<boolean> {
   const db = getDb();
   const token = generateToken();
   await db.$transaction([
@@ -144,11 +149,17 @@ async function sendPasswordLinkTo(admin: { id: string; email: string; fullName: 
   ]);
   const url = new URL("/admin/set-password", getEnv().APP_BASE_URL);
   url.searchParams.set("token", token);
-  const result = await deliverNow(
-    { to: admin.email, ...staffInviteEmail({ name: admin.fullName, url: url.toString(), expiresHours: PASSWORD_LINK_HOURS, invitedBy }) },
-    { label: "staff password link" },
-  );
+  const email =
+    why === "breached"
+      ? staffPasswordBreachedEmail({ name: admin.fullName, url: url.toString(), expiresHours: PASSWORD_LINK_HOURS })
+      : staffInviteEmail({ name: admin.fullName, url: url.toString(), expiresHours: PASSWORD_LINK_HOURS, invitedBy });
+  const result = await deliverNow({ to: admin.email, ...email }, { label: "staff password link" });
   return result.ok;
+}
+
+/** Sign-in found the staff member's password in a breach: they choose a new one from an emailed link. */
+export async function sendBreachedPasswordLink(admin: { id: string; email: string; fullName: string }): Promise<boolean> {
+  return sendPasswordLinkTo(admin, "", "breached");
 }
 
 async function actorName(adminId: string) {
@@ -422,9 +433,17 @@ export async function passwordLinkValid(token: string): Promise<boolean> {
   return Boolean(record && !record.consumedAt && record.expiresAt > new Date() && record.adminUser.isActive && !record.adminUser.deletedAt);
 }
 
-/** Uses a set-password link once: sets the password, unlocks the account and ends every session. */
-export async function completePasswordSetup(token: string, password: string, meta: RequestMeta): Promise<{ ok: boolean }> {
+/**
+ * Uses a set-password link once: sets the password, unlocks the account and ends every session.
+ * A breached password is refused before the link is used up.
+ */
+export async function completePasswordSetup(
+  token: string,
+  password: string,
+  meta: RequestMeta,
+): Promise<{ ok: boolean; reason?: "breached_password" }> {
   if (!token || token.length > 200) return { ok: false };
+  if ((await passwordBreachStatus(password)) === "breached") return { ok: false, reason: "breached_password" };
   const db = getDb();
   const record = await db.adminPasswordToken.findUnique({ where: { tokenHash: keyed.hashToken(token) }, select: { id: true, adminUserId: true } });
   if (!record) return { ok: false };

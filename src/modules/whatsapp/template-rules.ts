@@ -83,8 +83,9 @@ export function parseTemplateBody(body: string, purpose?: string | null): Parsed
     }
     if (!variables.includes(name as TemplateVariable)) variables.push(name as TemplateVariable);
   }
-  // Meta rejects a body that starts or ends with a variable.
-  if (/^\{\{/.test(text) || /\}\}$/.test(text)) errors.push("Start and end with words, not a variable.");
+  // Meta rejects a body that starts or ends with a variable, punctuation around it included
+  // ("Reference: {{applicationReference}}." is refused as error 100).
+  if (/^[\s\p{P}]*\{\{/u.test(text) || /\}\}[\s\p{P}]*$/u.test(text)) errors.push("Start and end with words, not a variable.");
   if (/\{\{[^}]*$|^[^{]*\}\}/.test(text.replace(VARIABLE, ""))) errors.push("Check the curly brackets: variables look like {{customerName}}.");
   if (errors.length > 0) return { ok: false, errors: [...new Set(errors)] };
   const numbered = text.replace(VARIABLE, (_, name: string) => `{{${variables.indexOf(name as TemplateVariable) + 1}}}`);
@@ -113,7 +114,7 @@ export const DEFAULT_TEMPLATES: { purpose: TemplatePurpose; name: string; body: 
   {
     purpose: "application.action_required",
     name: "smegear_action_needed",
-    body: "Hello {{customerName}}, your {{serviceName}} application needs something from you.\n\nPlease sign in to your SME GEAR account to see what we need.\n\nReference: {{applicationReference}}.",
+    body: "Hello {{customerName}}, your {{serviceName}} application needs something from you.\n\nReference: {{applicationReference}}\n\nPlease sign in to your SME GEAR account to see what we need.",
   },
   {
     purpose: "application.under_review",
@@ -123,7 +124,7 @@ export const DEFAULT_TEMPLATES: { purpose: TemplatePurpose; name: string; body: 
   {
     purpose: "application.completed",
     name: "smegear_application_completed",
-    body: "Congratulations {{customerName}}. Your {{serviceName}} application has been completed.\n\nPlease sign in to your SME GEAR account to see the outcome and your documents.\n\nReference: {{applicationReference}}.",
+    body: "Congratulations {{customerName}}. Your {{serviceName}} application has been completed.\n\nReference: {{applicationReference}}\n\nPlease sign in to your SME GEAR account to see the outcome and your documents.",
   },
   {
     purpose: "conversation.staff_replied",

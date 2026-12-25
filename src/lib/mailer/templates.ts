@@ -93,6 +93,17 @@ export function staffInviteEmail({ name, url, expiresHours, invitedBy }: { name:
   };
 }
 
+export function staffPasswordBreachedEmail({ name, url, expiresHours }: { name: string; url: string; expiresHours: number }): RenderedEmail {
+  const subject = `Choose a new ${siteConfig.name} staff password`;
+  const intro = `Your staff password has appeared in a data breach on another website, so it can no longer be used to sign in to ${siteConfig.name}. Nobody got it from ${siteConfig.name}, but leaked passwords are tried everywhere. Choose a new one that you do not use anywhere else.`;
+  const after = `This link expires in ${expiresHours} hours and can be used once. If you did not just try to sign in, someone else may know your password: choose a new one now and tell an administrator.`;
+  return {
+    subject,
+    text: `${greeting(name)}\n\n${intro}\n${url}\n\n${after}`,
+    html: layout(subject, `<p>${escapeHtml(greeting(name))}</p><p>${escapeHtml(intro)}</p>${button(url, "Choose a new password")}<p>${escapeHtml(after)}</p>`),
+  };
+}
+
 export function adminOtpEmail({ name, code, expiresMinutes }: { name: string; code: string; expiresMinutes: number }): RenderedEmail {
   // The code is deliberately left out of the subject, which shows on lock screens.
   const subject = `Your ${siteConfig.name} staff sign-in code`;

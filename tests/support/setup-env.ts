@@ -18,6 +18,8 @@ const defaults: Record<string, string> = {
   TOKEN_PEPPER: key(),
   API_KEY_PEPPER: key(),
   CRON_SECRET: randomBytes(24).toString("hex"),
+  // Tests never call the real breach service; the tests for the check turn it on with a stub.
+  PASSWORD_BREACH_CHECK: "false",
 };
 
 for (const [name, value] of Object.entries(defaults)) {

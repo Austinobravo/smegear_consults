@@ -3,6 +3,7 @@ import "server-only";
 import { hashPassword } from "@/lib/crypto";
 import { getDb } from "@/lib/db/client";
 import { effectivePermissions, type Permission, type RoleKey } from "@/lib/rbac/permissions";
+import { passwordBreachStatus } from "@/lib/security/breached-passwords";
 import type { RequestMeta } from "@/lib/security/request-meta";
 import { recordAudit } from "@/modules/audit/audit.service";
 
@@ -49,6 +50,9 @@ export async function createAdminAccount(
   if (!role) throw new StaffAccountError(`Role ${input.roleKey} does not exist. Run the seed first.`);
   if (await db.adminUser.findUnique({ where: { email: input.email } })) {
     throw new StaffAccountError("A staff account with this email already exists.");
+  }
+  if ((await passwordBreachStatus(input.password)) === "breached") {
+    throw new StaffAccountError("This password has appeared in a data breach on another website. Choose a different one.");
   }
   const passwordHash = await hashPassword(input.password);
   return db.$transaction(async (tx) => {

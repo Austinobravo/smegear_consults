@@ -11,6 +11,7 @@ import {
   verificationEmail,
 } from "@/lib/mailer/templates";
 import { consumeRateLimit, RATE_LIMITS, resetRateLimit } from "@/lib/rate-limit";
+import { passwordBreachStatus } from "@/lib/security/breached-passwords";
 import type { RequestMeta } from "@/lib/security/request-meta";
 import { recordAudit } from "@/modules/audit/audit.service";
 
@@ -47,11 +48,13 @@ function appUrl(pathname: string, params: Record<string, string>): string {
 
 // ─── Registration and email verification ─────────────────────────────────────
 
-export type RegisterResult = { ok: true } | { ok: false; reason: "rate_limited" };
+export type RegisterResult = { ok: true } | { ok: false; reason: "rate_limited" | "breached_password" };
 
 export async function registerCustomer(input: RegisterInput, meta: RequestMeta): Promise<RegisterResult> {
   const limit = await consumeRateLimit(`register:ip:${ipKey(meta)}`, RATE_LIMITS.registerIp);
   if (!limit.allowed) return { ok: false, reason: "rate_limited" };
+  // Says nothing about the address, so it cannot reveal whether an account exists.
+  if ((await passwordBreachStatus(input.password)) === "breached") return { ok: false, reason: "breached_password" };
 
   // Hash first, so a known address responds as slowly as a new one (no timing oracle).
   const passwordHash = await hashPassword(input.password);
@@ -198,6 +201,9 @@ export async function authenticateCustomer(email: string, password: string, meta
   }
 
   const now = new Date();
+  // Passwords chosen before the breach check existed (or since breached elsewhere) are caught
+  // here; the password is checked in memory and only the flag is kept. "unknown" leaves it as is.
+  const breach = await passwordBreachStatus(password);
   const upgradedHash = needsRehash(user.passwordHash) ? await hashPassword(password) : null;
   const session = await db.$transaction(async (tx) => {
     await tx.user.update({
@@ -207,6 +213,7 @@ export async function authenticateCustomer(email: string, password: string, meta
         lockedUntil: null,
         lastLoginAt: now,
         ...(upgradedHash ? { passwordHash: upgradedHash } : {}),
+        ...(breach === "breached" ? { passwordBreachedAt: user.passwordBreachedAt ?? now } : breach === "clear" ? { passwordBreachedAt: null } : {}),
       },
     });
     const created = await tx.userSession.create({
@@ -218,6 +225,9 @@ export async function authenticateCustomer(email: string, password: string, meta
       },
     });
     await recordAudit({ actorType: "USER", actorId: user.id, action: "customer.login.success", entityType: "UserSession", entityId: created.id, meta }, tx);
+    if (breach === "breached" && !user.passwordBreachedAt) {
+      await recordAudit({ actorType: "SYSTEM", action: "customer.password_breached", entityType: "User", entityId: user.id, meta }, tx);
+    }
     return created;
   });
   await resetRateLimit(`login:account:${subjectKey(email)}`);
@@ -298,17 +308,25 @@ export async function requestPasswordReset(email: string, meta: RequestMeta): Pr
   return { ok: true };
 }
 
-/** Sets a new password, unlocks the account and signs out every session. */
-export async function resetPassword(token: string, newPassword: string, meta: RequestMeta): Promise<{ ok: boolean }> {
+/**
+ * Sets a new password, unlocks the account and signs out every session. A breached password is
+ * refused before the link is used up, so the customer can pick another with the same link.
+ */
+export async function resetPassword(
+  token: string,
+  newPassword: string,
+  meta: RequestMeta,
+): Promise<{ ok: true } | { ok: false; reason: "invalid_link" | "breached_password" }> {
+  if ((await passwordBreachStatus(newPassword)) === "breached") return { ok: false, reason: "breached_password" };
   const userId = await consumeToken(token, "PASSWORD_RESET");
-  if (!userId) return { ok: false };
+  if (!userId) return { ok: false, reason: "invalid_link" };
   const passwordHash = await hashPassword(newPassword);
   const db = getDb();
   const user = await db.$transaction(async (tx) => {
     const updated = await tx.user.update({
       where: { id: userId },
       // Following the emailed link also proves the address belongs to them.
-      data: { passwordHash, failedLoginCount: 0, lockedUntil: null, emailVerifiedAt: new Date() },
+      data: { passwordHash, failedLoginCount: 0, lockedUntil: null, emailVerifiedAt: new Date(), passwordBreachedAt: null },
     });
     await tx.userSession.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: new Date() } });
     await recordAudit({ actorType: "USER", actorId: userId, action: "customer.password_reset.completed", entityType: "User", entityId: userId, meta }, tx);
@@ -320,13 +338,19 @@ export async function resetPassword(token: string, newPassword: string, meta: Re
 
 // ─── Profile ─────────────────────────────────────────────────────────────────
 
-export type CustomerProfile = { id: string; fullName: string; email: string; emailVerified: boolean };
+export type CustomerProfile = { id: string; fullName: string; email: string; emailVerified: boolean; passwordBreached: boolean };
 
 export async function getCustomerProfile(userId: string): Promise<CustomerProfile | null> {
   const user = await getDb().user.findUnique({
     where: { id: userId },
-    select: { id: true, fullName: true, email: true, emailVerifiedAt: true, deletedAt: true },
+    select: { id: true, fullName: true, email: true, emailVerifiedAt: true, passwordBreachedAt: true, deletedAt: true },
   });
   if (!user || user.deletedAt) return null;
-  return { id: user.id, fullName: user.fullName, email: user.email, emailVerified: Boolean(user.emailVerifiedAt) };
+  return {
+    id: user.id,
+    fullName: user.fullName,
+    email: user.email,
+    emailVerified: Boolean(user.emailVerifiedAt),
+    passwordBreached: Boolean(user.passwordBreachedAt),
+  };
 }

@@ -128,6 +128,11 @@ export const envSchema = z
     SIGNED_URL_TTL_SECONDS: z.coerce.number().int().min(30).max(3600).default(300),
     STAGED_UPLOAD_TTL_HOURS: z.coerce.number().int().min(1).max(168).default(24),
 
+    // Breached-password check (Have I Been Pwned "Pwned Passwords", k-anonymity range API):
+    // only the first 5 characters of the password's SHA-1 hash leave the server. Free, no key.
+    PASSWORD_BREACH_CHECK: z.stringbool().default(true),
+    PASSWORD_BREACH_API_URL: z.url().default("https://api.pwnedpasswords.com"),
+
     // WhatsApp (Meta Cloud API, direct). Off unless enabled; the site works the same without it.
     WHATSAPP_ENABLED: z.stringbool().default(false),
     /** `mock`: nothing reaches Meta; sends succeed with made-up ids (development and tests only). */

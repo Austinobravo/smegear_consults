@@ -10,6 +10,7 @@
  * Nothing touches a real database, real file storage or sends a real email.
  */
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { createServer as createHttpServer } from "node:http";
 import path from "node:path";
 
@@ -23,7 +24,7 @@ import { hashPassword } from "../../../src/lib/crypto/passwords";
 import { applySeed } from "../../../src/lib/db/seed";
 import { createMigratedDatabase, serveDatabase } from "../../support/pglite";
 
-import { E2E_ADMIN_PURPOSES, E2E_PORTS, E2E_PROJECTS, E2E_WHATSAPP, e2eAdmin } from "./constants";
+import { E2E_ADMIN_PURPOSES, E2E_BREACHED_PASSWORD, E2E_PORTS, E2E_PROJECTS, E2E_WHATSAPP, e2eAdmin } from "./constants";
 
 type Captured = { to: string; subject: string; text: string; receivedAt: string };
 const mailbox: Captured[] = [];
@@ -142,6 +143,15 @@ function startGraphStub() {
         res.end(JSON.stringify(value));
       };
       if (url.pathname === "/sent") return json(200, sent);
+      // Stand-in for the breach service's range API (PASSWORD_BREACH_API_URL points here).
+      if (url.pathname.startsWith("/range/")) {
+        const hash = createHash("sha1").update(E2E_BREACHED_PASSWORD).digest("hex").toUpperCase();
+        const prefix = url.pathname.slice("/range/".length).toUpperCase();
+        const lines = ["0018A45C4D1DEF81644B54AB7F969B88D65:0"];
+        if (hash.startsWith(prefix)) lines.push(`${hash.slice(5)}:42`);
+        res.writeHead(200, { "content-type": "text/plain" });
+        return res.end(lines.join("\r\n"));
+      }
       if (req.headers.authorization !== "Bearer e2e-whatsapp-token") return json(401, { error: { code: 190, message: "bad token" } });
       type GraphBody = {
         to?: string;
@@ -193,6 +203,7 @@ async function main() {
       SMTP_PASS: "e2e",
       MAIL_FROM: "no-reply@smegear.test",
       CLOUDINARY_URL: `cloudinary://e2e:e2e@e2e?upload_prefix=http://127.0.0.1:${E2E_PORTS.storage}`,
+      PASSWORD_BREACH_API_URL: `http://127.0.0.1:${E2E_PORTS.graph}`,
       WHATSAPP_ENABLED: "true",
       WHATSAPP_MODE: "live",
       WHATSAPP_ACCESS_TOKEN: "e2e-whatsapp-token",

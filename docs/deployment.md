@@ -55,6 +55,7 @@ Or one at a time: `openssl rand -base64 32` for the four 32-byte keys (`ENCRYPTI
 | `SMTP_*`, `MAIL_FROM` | See the [README's email section](../README.md#email-smtp); check with `npm run mail:verify` |
 | `CLOUDINARY_*` | See the [README's Cloudinary section](../README.md#document-storage-cloudinary) |
 | `LOG_LEVEL` | `info` (use `debug` only briefly; logs stay free of personal data either way) |
+| `PASSWORD_BREACH_CHECK` | Leave unset (on). Checks new passwords and sign-ins against Have I Been Pwned's free Pwned Passwords service (only a 5-character hash prefix is sent; no key or cost). The server must be able to reach `https://api.pwnedpasswords.com`; if it can't, passwords are allowed and a warning is logged |
 
 Rules:
 

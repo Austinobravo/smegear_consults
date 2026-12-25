@@ -4,7 +4,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 
 import { signOutAction, signOutEverywhereAction } from "@/app/(site)/(auth)/actions";
-import { ResendVerificationForm } from "@/components/auth/customer-forms";
+import { BreachedPasswordForm, ResendVerificationForm } from "@/components/auth/customer-forms";
 import { Container } from "@/components/marketing/section";
 import { Reveal } from "@/components/motion/reveal";
 import { PortalHeader } from "@/components/portal/portal-header";
@@ -105,6 +105,18 @@ async function AccountContent({ searchParams }: { searchParams: PageProps<"/acco
           </Link>
         </Button>
       </PortalHeader>
+
+      {profile.passwordBreached ? (
+        <Alert variant="warning" title="Please change your password">
+          <div className="flex flex-col gap-3">
+            <p>
+              Your password has appeared in a data breach on another website. Nobody got it from SME GEAR, but people who
+              collect leaked passwords try them everywhere, so change it now. Use a password you do not use anywhere else.
+            </p>
+            <BreachedPasswordForm />
+          </div>
+        </Alert>
+      ) : null}
 
       {profile.emailVerified ? null : (
         <Alert variant="warning" title="Please confirm your email address">

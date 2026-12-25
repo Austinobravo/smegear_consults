@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 
-import { e2eAdmin } from "./support/constants";
+import { E2E_BREACHED_PASSWORD, e2eAdmin } from "./support/constants";
 import { codeFrom, linkFrom, waitForMail } from "./support/mailbox";
 
 // These flows read emails from the local mail catcher, which only exists when
@@ -86,6 +86,25 @@ test.describe("customer accounts", () => {
     await expect(page).toHaveURL(/\/login\?next=%2Faccount$/);
 
     expect(gsapWarnings).toEqual([]);
+  });
+
+  test("a password from a known data breach is refused at sign-up", async ({ page }, testInfo) => {
+    const email = uniqueEmail(testInfo.project.name);
+    await page.goto("/register");
+    await page.getByLabel("Full name").fill("Amina Bello");
+    await page.getByLabel("Email address").fill(email);
+    await page.getByRole("textbox", { name: "Password", exact: true }).fill(E2E_BREACHED_PASSWORD);
+    await page.getByRole("checkbox").check();
+    await page.getByRole("button", { name: "Create account" }).click();
+    await expect(page.getByText(/appeared in a data breach/)).toBeVisible(SUBMIT);
+    await expect(page).toHaveURL(/\/register$/);
+    await expect(page.getByLabel("Email address")).toHaveValue(email);
+    await expectAccessible(page);
+
+    await page.getByRole("textbox", { name: "Password", exact: true }).fill(PASSWORD);
+    await page.getByRole("checkbox").check();
+    await page.getByRole("button", { name: "Create account" }).click();
+    await expect(page).toHaveURL(/\/register\/check-email$/, SUBMIT);
   });
 
   test("a wrong password shows one generic error", async ({ page }, testInfo) => {

@@ -8,7 +8,9 @@ import { deliverNow } from "@/lib/mailer";
 import { adminOtpEmail } from "@/lib/mailer/templates";
 import { consumeRateLimit, RATE_LIMITS } from "@/lib/rate-limit";
 import type { Permission } from "@/lib/rbac/permissions";
+import { passwordBreachStatus } from "@/lib/security/breached-passwords";
 import type { RequestMeta } from "@/lib/security/request-meta";
+import { sendBreachedPasswordLink } from "@/modules/administration/staff-management.service";
 import { loadAdminPermissions } from "@/modules/administration/staff.service";
 import { recordAudit } from "@/modules/audit/audit.service";
 
@@ -68,7 +70,10 @@ async function sendCode(challengeId: string, admin: { email: string; fullName: s
 
 // ─── Step 1: password ────────────────────────────────────────────────────────
 
-export type ChallengeResult = { ok: true; challengeId: string } | { ok: false; reason: "invalid" | "throttled" | "delivery_failed" };
+export type ChallengeResult =
+  | { ok: true; challengeId: string }
+  | { ok: false; reason: "invalid" | "throttled" | "delivery_failed" }
+  | { ok: false; reason: "password_breached"; linkSent: boolean };
 
 export async function startAdminChallenge(email: string, password: string, meta: RequestMeta): Promise<ChallengeResult> {
   const [ipLimit, accountLimit] = await Promise.all([
@@ -100,6 +105,15 @@ export async function startAdminChallenge(email: string, password: string, meta:
       metadata: failure ?? undefined,
     });
     return { ok: false, reason: "invalid" };
+  }
+
+  // A password found in a known breach no longer signs anyone in: no code is sent, and the
+  // staff member chooses a new password from an emailed link (repeat attempts reuse it).
+  if ((await passwordBreachStatus(password)) === "breached") {
+    const mail = await consumeRateLimit(`email:admin:${admin.id}`, RATE_LIMITS.emailSendAccount);
+    const linkSent = mail.allowed ? await sendBreachedPasswordLink(admin) : true;
+    await recordAudit({ actorType: "ADMIN", actorId: admin.id, action: "admin.login.password_breached", meta, metadata: { linkSent, linkResent: mail.allowed } });
+    return { ok: false, reason: "password_breached", linkSent };
   }
 
   if (needsRehash(admin.passwordHash)) {

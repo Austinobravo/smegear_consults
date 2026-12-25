@@ -8,7 +8,7 @@ import { advances, mapStatus, parseWebhook } from "@/lib/whatsapp/payload";
 import { signMetaBody, verifyMetaSignature, verifySubscription } from "@/lib/whatsapp/signature";
 import { parseLinkAttempt } from "@/modules/whatsapp/contacts.service";
 import { maskPhone, toE164 } from "@/modules/whatsapp/phone";
-import { parseTemplateBody, renderTemplate, templateParams } from "@/modules/whatsapp/template-rules";
+import { DEFAULT_TEMPLATES, parseTemplateBody, renderTemplate, templateParams } from "@/modules/whatsapp/template-rules";
 
 const key = () => randomBytes(32).toString("base64");
 const baseEnv = (overrides: Record<string, string> = {}) =>
@@ -163,15 +163,15 @@ describe("provider errors", () => {
 
 describe("templates", () => {
   it("numbers named variables in order of first use", () => {
-    const parsed = parseTemplateBody("Hello {{customerName}}, ref {{applicationReference}}. Thanks {{customerName}}!");
+    const parsed = parseTemplateBody("Hello {{customerName}}, ref {{applicationReference}}. Thanks {{customerName}}, see you.");
     expect(parsed).toEqual({
       ok: true,
       variables: ["customerName", "applicationReference"],
-      numbered: "Hello {{1}}, ref {{2}}. Thanks {{1}}!",
+      numbered: "Hello {{1}}, ref {{2}}. Thanks {{1}}, see you.",
       examples: ["Amina Bello", "SMG-2026-000123"],
     });
     const values = { customerName: "Chidi", serviceName: "Business name", applicationReference: "SMG-1" };
-    expect(templateParams("Hello {{customerName}}, ref {{applicationReference}}.", values)).toEqual(["Chidi", "SMG-1"]);
+    expect(templateParams("Hello {{customerName}}, ref {{applicationReference}} is ready.", values)).toEqual(["Chidi", "SMG-1"]);
     expect(renderTemplate("Hello {{customerName}}.", values)).toBe("Hello Chidi.");
   });
 
@@ -180,8 +180,16 @@ describe("templates", () => {
     expect(unknown.ok).toBe(false);
     expect(parseTemplateBody("{{customerName}} hello").ok).toBe(false);
     expect(parseTemplateBody("hello {{customerName}}").ok).toBe(false);
+    // Meta still refuses (error 100) when only punctuation follows or precedes the variable.
+    expect(parseTemplateBody("Reference: {{applicationReference}}.").ok).toBe(false);
+    expect(parseTemplateBody("Reference: {{applicationReference}} !\n").ok).toBe(false);
+    expect(parseTemplateBody("({{customerName}}) hello").ok).toBe(false);
     expect(parseTemplateBody("").ok).toBe(false);
     expect(parseTemplateBody(`a${"x".repeat(1100)}`).ok).toBe(false);
+  });
+
+  it("ships starting drafts that pass the same rules", () => {
+    for (const t of DEFAULT_TEMPLATES) expect(parseTemplateBody(t.body, t.purpose).ok, t.name).toBe(true);
   });
 });
 

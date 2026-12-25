@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useActionState } from "react";
 
 import {
+  breachedPasswordLinkAction,
   forgotPasswordAction,
   type FormState,
   loginAction,
@@ -159,6 +160,21 @@ export function ResendVerificationForm() {
       <SubmitButton variant="outline" className="w-fit">
         Send a new confirmation link
       </SubmitButton>
+    </form>
+  );
+}
+
+/** For the "your password appeared in a breach" notice: emails a reset link to the signed-in customer. */
+export function BreachedPasswordForm() {
+  const [state, action] = useActionState(breachedPasswordLinkAction, initial);
+  return (
+    <form action={action} className="flex flex-col gap-3">
+      <FormMessage status={state.status} message={state.message} />
+      {state.status === "success" ? null : (
+        <SubmitButton variant="accent" className="w-fit">
+          Email me a link to change it
+        </SubmitButton>
+      )}
     </form>
   );
 }

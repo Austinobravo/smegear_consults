@@ -189,6 +189,33 @@ export function SyncTemplatesButton() {
   );
 }
 
+/** Subscribes the app to the WhatsApp account's webhooks: the usual fix when Meta sends nothing here. */
+export function SubscribeWebhooksButton() {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  async function subscribe() {
+    setBusy(true);
+    const result = await send<{ apps: string[] }>("POST", "/api/v1/admin/whatsapp/subscribe");
+    setBusy(false);
+    if (!result.ok) {
+      toast({ title: "Could not connect to Meta", description: result.message, variant: "error" });
+      return;
+    }
+    toast({
+      title: "Incoming messages switched on",
+      description: `${result.data.apps.length > 0 ? `Receiving: ${result.data.apps.join(", ")}. ` : ""}Send a WhatsApp message to the business number to check.`,
+      variant: "success",
+    });
+    router.refresh();
+  }
+  return (
+    <Button type="button" variant="outline" size="sm" loading={busy} onClick={() => void subscribe()}>
+      <RefreshCw aria-hidden="true" />
+      Switch on incoming messages
+    </Button>
+  );
+}
+
 /** Sends a template in use (sample details) to a phone, to prove the setup end to end. */
 export function TestMessageForm() {
   const [busy, setBusy] = useState(false);

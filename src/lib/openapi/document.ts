@@ -70,6 +70,7 @@ import {
   whatsappMessageParams,
   whatsappSimulateBody,
   whatsappStatusView,
+  whatsappSubscribeResult,
   whatsappTestBody,
   whatsappTestResult,
 } from "@/modules/whatsapp/contracts";
@@ -1267,6 +1268,19 @@ export const OPERATIONS: readonly Operation[] = [
     success: { status: 200, description: "Accepted by WhatsApp (not yet delivered).", data: whatsappTestResult },
     errors: [400, 401, 403, 415, 422, 429, 502, 503],
     rateLimit: "10 test messages per hour per staff member.",
+  },
+  {
+    method: "post",
+    path: "/admin/whatsapp/subscribe",
+    tag: "WhatsApp",
+    summary: "Subscribe to the WhatsApp account's webhooks",
+    description:
+      "Subscribes this app to the WhatsApp Business Account's webhooks (Meta's `subscribed_apps`), so incoming messages and delivery statuses reach `/api/webhooks/whatsapp`. Meta can verify the webhook address without it and still send nothing. Safe to repeat. Audited.",
+    auth: ["admin"],
+    permission: "notifications.settings",
+    success: { status: 200, description: "Subscribed; the apps now receiving the webhooks.", data: whatsappSubscribeResult },
+    errors: [401, 403, 429, 502, 503],
+    rateLimit: "10 attempts per hour per staff member.",
   },
   {
     method: "post",

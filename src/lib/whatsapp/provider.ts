@@ -28,6 +28,11 @@ export interface WhatsAppProvider {
   fetchMedia(mediaId: string, maxBytes: number): Promise<{ data: Uint8Array; mime: string }>;
   listTemplates(): Promise<ProviderTemplate[]>;
   createTemplate(template: { name: string; language: string; category: string; body: string; examples: string[] }): Promise<{ id: string; status: string; category: string }>;
+  /**
+   * Subscribes this app to the WhatsApp Business Account's webhooks, then lists the apps that are.
+   * Without it Meta verifies the webhook address but never sends it messages.
+   */
+  subscribeWebhooks(): Promise<{ apps: string[] }>;
 }
 
 const TIMEOUT_MS = 10_000;
@@ -163,6 +168,15 @@ export function createMetaProvider(config: { graphUrl: string; apiVersion: strin
       if (typeof body?.id !== "string") throw new WhatsAppProviderError("unexpected_response", false);
       return { id: body.id, status: String(body.status ?? "PENDING"), category: String(body.category ?? template.category) };
     },
+    async subscribeWebhooks() {
+      // Idempotent on Meta's side: subscribing again changes nothing.
+      const subscribed = (await request(`${base}/${config.businessAccountId}/subscribed_apps`, { method: "POST", token: config.token })) as { success?: unknown } | null;
+      if (subscribed?.success !== true) throw new WhatsAppProviderError("unexpected_response", false);
+      const body = (await request(`${base}/${config.businessAccountId}/subscribed_apps`, { method: "GET", token: config.token })) as {
+        data?: { whatsapp_business_api_data?: { name?: unknown } }[];
+      } | null;
+      return { apps: (body?.data ?? []).map((row) => String(row.whatsapp_business_api_data?.name ?? "")).filter(Boolean).slice(0, 20) };
+    },
   };
 }
 
@@ -190,6 +204,7 @@ export function createMockProvider(listSubmitted: () => Promise<{ name: string; 
     async createTemplate(template) {
       return { id: `mock-${template.name}-${template.language}`, status: "PENDING", category: template.category };
     },
+    subscribeWebhooks: async () => ({ apps: ["Mock app"] }),
   };
 }
 

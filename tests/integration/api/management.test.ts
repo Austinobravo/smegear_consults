@@ -86,6 +86,7 @@ const fake: WhatsAppProvider = {
   },
   listTemplates: async () => [],
   createTemplate: async (template) => ({ id: `remote-${template.name}`, status: "PENDING", category: template.category }),
+  subscribeWebhooks: async () => ({ apps: ["SME GEAR"] }),
 };
 
 let superAdmin: Staff;

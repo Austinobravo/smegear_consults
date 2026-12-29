@@ -32,6 +32,7 @@ import { POST as activateRoute } from "@/app/api/v1/admin/whatsapp/templates/[id
 import { PUT as templatePut } from "@/app/api/v1/admin/whatsapp/templates/[id]/route";
 import { POST as submitRoute } from "@/app/api/v1/admin/whatsapp/templates/[id]/submit/route";
 import { GET as templatesGet, POST as templatesPost } from "@/app/api/v1/admin/whatsapp/templates/route";
+import { POST as subscribeRoute } from "@/app/api/v1/admin/whatsapp/subscribe/route";
 import { POST as syncRoute } from "@/app/api/v1/admin/whatsapp/templates/sync/route";
 import { POST as testRoute } from "@/app/api/v1/admin/whatsapp/test/route";
 import { POST as dismissRoute } from "@/app/api/v1/admin/whatsapp/unmatched/[id]/dismiss/route";
@@ -95,6 +96,7 @@ const fake: WhatsAppProvider = {
   fetchMedia: async () => ({ data: SAMPLE_FILES.pdf, mime: "application/pdf" }),
   listTemplates: async () => remote,
   createTemplate: async (template) => ({ id: `remote-${template.name}`, status: "PENDING", category: template.category }),
+  subscribeWebhooks: async () => ({ apps: ["SME GEAR"] }),
 };
 
 beforeAll(() => {
@@ -691,5 +693,38 @@ describe("test message", () => {
     const result = await call(testRoute, { method: "POST", json: { phone: `+${randomPhone()}` } });
     expect(result).toMatchObject({ status: 502, body: { code: "PROVIDER_ERROR" } });
     expect(result.body!.message).toMatch(/only sends its sample hello_world message from test numbers/);
+  });
+});
+
+describe("subscribing to the WhatsApp account's webhooks", () => {
+  it("calls Meta's subscribed_apps, reports the apps now receiving, and is audited", async () => {
+    const admin = await createStaff(t.prisma);
+    asStaff(admin);
+    setWhatsAppProvider(undefined); // the real Meta adapter, from the environment
+    const requests: { url: string; method: string }[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      requests.push({ url: String(url), method: init.method ?? "GET" });
+      const body = init.method === "POST" ? { success: true } : { data: [{ whatsapp_business_api_data: { id: "1", name: "SME GEAR" } }] };
+      return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+    });
+
+    const result = await call(subscribeRoute, { method: "POST" });
+    expect(result.status, JSON.stringify(result.body)).toBe(200);
+    expect(result.body!.data).toEqual({ apps: ["SME GEAR"] });
+    expect(requests.map((r) => r.method)).toEqual(["POST", "GET"]);
+    expect(requests.every((r) => /\/subscribed_apps$/.test(r.url))).toBe(true);
+    expect(await t.prisma.auditLog.count({ where: { action: "whatsapp.webhooks_subscribed", actorId: admin.adminId } })).toBe(1);
+  });
+
+  it("explains a refusal from Meta, and needs the settings permission", async () => {
+    asStaff(await createStaff(t.prisma));
+    setWhatsAppProvider(undefined);
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({ error: { code: 200, message: "Permissions error" } }), { status: 403, headers: { "content-type": "application/json" } }));
+    const refused = await call(subscribeRoute, { method: "POST" });
+    expect(refused).toMatchObject({ status: 502, body: { code: "PROVIDER_ERROR" } });
+    expect(refused.body!.message).toMatch(/whatsapp_business_management/);
+
+    asStaff(await createStaff(t.prisma, "REGISTRATION_OFFICER"));
+    expect((await call(subscribeRoute, { method: "POST" })).status).toBe(403);
   });
 });

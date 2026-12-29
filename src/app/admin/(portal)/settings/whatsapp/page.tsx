@@ -5,7 +5,7 @@ import { Suspense } from "react";
 
 import { AdminPageHeader, NoAccess } from "@/components/admin/admin-page";
 import { formatDateTime } from "@/components/admin/format";
-import { SimulateForm, SyncTemplatesButton, TemplateActions, TemplateEditor, TestMessageForm } from "@/components/admin/whatsapp-admin";
+import { SimulateForm, SubscribeWebhooksButton, SyncTemplatesButton, TemplateActions, TemplateEditor, TestMessageForm } from "@/components/admin/whatsapp-admin";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { EmptyState, Skeleton } from "@/components/ui/states";
@@ -88,6 +88,17 @@ async function WhatsApp() {
             </Link>
           ) : null}
         </p>
+        {config.ready ? (
+          <div className="flex flex-col gap-2 rounded-xl bg-slate-50 p-4 ring-1 ring-slate-200">
+            <p className="text-sm text-slate-700">
+              Messages sent to the business number not showing up here? Meta can accept the webhook address and still send nothing until
+              this app is subscribed to your WhatsApp Business Account. This switches it on; it is safe to press again.
+            </p>
+            <div>
+              <SubscribeWebhooksButton />
+            </div>
+          </div>
+        ) : null}
       </section>
 
       <section aria-labelledby="wa-templates" className="mb-8 flex flex-col gap-3">

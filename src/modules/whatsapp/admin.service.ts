@@ -85,6 +85,29 @@ export async function sendTestMessage(
   }
 }
 
+/**
+ * Subscribes the app to the WhatsApp Business Account's webhooks. When a number is added by hand,
+ * Meta can pass "Verify and save" yet send no messages until this is done. Safe to repeat; audited.
+ */
+export async function subscribeWebhooks(
+  adminId: string,
+  context: Context = {},
+): Promise<{ ok: true; apps: string[] } | { ok: false; reason: "not_configured" } | { ok: false; reason: "rate_limited"; retryAfterSeconds: number } | { ok: false; reason: "provider"; code: string }> {
+  const provider = getWhatsAppProvider();
+  if (!provider) return { ok: false, reason: "not_configured" };
+  const limit = await consumeRateLimit(`whatsapp-subscribe:ADMIN:${adminId}`, RATE_LIMITS.whatsappTestActor);
+  if (!limit.allowed) return { ok: false, reason: "rate_limited", retryAfterSeconds: limit.retryAfterSeconds };
+  try {
+    const { apps } = await provider.subscribeWebhooks();
+    await recordAudit({ actorType: "ADMIN", actorId: adminId, action: "whatsapp.webhooks_subscribed", meta: context.meta, requestId: context.requestId, metadata: { ok: true, apps: apps.length } });
+    return { ok: true, apps };
+  } catch (error) {
+    const code = error instanceof WhatsAppProviderError ? error.code : "unexpected_error";
+    await recordAudit({ actorType: "ADMIN", actorId: adminId, action: "whatsapp.webhooks_subscribed", meta: context.meta, requestId: context.requestId, metadata: { ok: false, code } });
+    return { ok: false, reason: "provider", code };
+  }
+}
+
 /** A customer-facing template in use (the submitted notice first), else Meta's hello_world. */
 async function testTemplate(): Promise<{ name: string; language: string; params: string[] }> {
   const candidates = await getDb().whatsAppTemplate.findMany({

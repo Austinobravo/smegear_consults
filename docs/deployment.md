@@ -385,7 +385,10 @@ window; replies inside the window are free. Check Meta's current pricing for Nig
    settings → Basic), `WHATSAPP_VERIFY_TOKEN` (any random string of 16+ characters, e.g. `openssl rand -hex 24`) and
    `WHATSAPP_BUSINESS_NUMBER` (E.164, e.g. `+2348012345678`). Redeploy.
 4. In the app's WhatsApp → Configuration, set the callback URL to `https://<domain>/api/webhooks/whatsapp` with the
-   same verify token, and subscribe to the `messages` field.
+   same verify token, and subscribe to the `messages` field. Then press "Switch on incoming messages" in
+   `/admin/settings/whatsapp`: it subscribes the app to the WhatsApp Business Account. With a number added by hand,
+   Meta verifies the webhook without this but sends no messages. The access token needs the
+   `whatsapp_business_management` permission.
 5. In `/admin/settings/whatsapp`, check that it says ready, submit the draft templates (from `npm run db:seed`), then
    "Sync with Meta" after approval (usually minutes to a day). Send a test message to your own number.
 6. Connect your own customer account from `/account/notifications` and reply to yourself from a conversation.

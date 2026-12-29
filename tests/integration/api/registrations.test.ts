@@ -272,6 +272,32 @@ describe("customers", () => {
     expect((await call(draftPut, { method: "PUT", params: { id }, json: { version: 0, data: {} } })).status).toBe(404);
   });
 
+  it("saves as the customer when the browser is also signed in to the staff portal", async () => {
+    const customer = await createCustomer(t.prisma);
+    asCustomer(customer);
+    const created = await call(createRoute, { method: "POST", json: { serviceSlug: "trademark", consent } });
+    const id = created.body!.data.id as string;
+    const version = created.body!.data.version as number;
+
+    // Same browser, both cookies: without the header the staff session wins, and the customer's draft is not theirs.
+    session.admin = await createStaff(t.prisma, "REGISTRATION_OFFICER");
+    expect((await call(draftPut, { method: "PUT", params: { id }, json: { version, data: {} } })).status).toBe(404);
+
+    const customerPage = { "x-smegear-session": "customer" };
+    const saved = await call(draftPut, { method: "PUT", params: { id }, headers: customerPage, json: { version, data: {} } });
+    expect(saved.status).toBe(200);
+    expect((await call(draftGet, { params: { id }, headers: customerPage })).status).toBe(200);
+
+    // The header only picks between sessions the browser holds: it grants nothing on its own.
+    session.customer = null;
+    expect(await call(draftPut, { method: "PUT", params: { id }, headers: customerPage, json: { version: saved.body!.data.version, data: {} } })).toMatchObject({
+      status: 401,
+    });
+    session.customer = customer;
+    session.admin = null;
+    expect((await call(listRoute, { headers: { "x-smegear-session": "staff" } })).status).toBe(401);
+  });
+
   it("refuses customer-only fields, cross-site writes and anonymous calls", async () => {
     asCustomer(await createCustomer(t.prisma));
     expect(

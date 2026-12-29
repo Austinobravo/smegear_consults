@@ -91,6 +91,9 @@ export function RegistrationForm(props: Props) {
   const valuesRef = useRef(values);
   const versionRef = useRef(props.initialVersion);
   const savingRef = useRef<Promise<boolean> | null>(null);
+  /** The answers a save last failed on: autosave waits for new typing (or "Try again") instead of looping. */
+  const failedRef = useRef<FormValues | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const pendingFiles = useRef<Record<string, File>>({});
   const headingRef = useRef<HTMLHeadingElement>(null);
   const summaryRef = useRef<HTMLDivElement>(null);
@@ -117,9 +120,13 @@ export function RegistrationForm(props: Props) {
         versionRef.current = result.data.version;
         setSavedAt(result.data.savedAt);
         setSaveState("saved");
+        setSaveError(null);
+        failedRef.current = null;
         if (valuesRef.current === snapshot) setDirty(false);
         return valuesRef.current === snapshot;
       }
+      failedRef.current = snapshot;
+      setSaveError(result.status === 401 ? "You have been signed out. Sign in again in another tab, then try again." : result.message);
       setSaveState(result.code === "VERSION_CONFLICT" ? "conflict" : "error");
       return false;
     })();
@@ -133,6 +140,7 @@ export function RegistrationForm(props: Props) {
 
   useEffect(() => {
     if (amending || !dirty || saveState === "conflict") return;
+    if (saveState === "error" && failedRef.current === values) return;
     const timer = setTimeout(() => void save(), AUTOSAVE_DELAY_MS);
     return () => clearTimeout(timer);
   }, [amending, dirty, values, save, saveState]);
@@ -347,7 +355,7 @@ export function RegistrationForm(props: Props) {
               {dirty ? "Unsaved changes" : "No changes yet"}
             </p>
           ) : (
-            <SaveStatus state={saveState} savedAt={savedAt} dirty={dirty} onRetry={() => void save()} />
+            <SaveStatus state={saveState} savedAt={savedAt} dirty={dirty} error={saveError} onRetry={() => void save()} />
           )}
         </div>
 
@@ -498,7 +506,19 @@ function describeError(definition: ServiceDefinition, key: string): string {
   return parts.join(" › ") || key;
 }
 
-function SaveStatus({ state, savedAt, dirty, onRetry }: { state: SaveState; savedAt: string | null; dirty: boolean; onRetry: () => void }) {
+function SaveStatus({
+  state,
+  savedAt,
+  dirty,
+  error,
+  onRetry,
+}: {
+  state: SaveState;
+  savedAt: string | null;
+  dirty: boolean;
+  error: string | null;
+  onRetry: () => void;
+}) {
   const time = savedAt ? new Date(savedAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : null;
   return (
     <p role="status" aria-live="polite" className="flex items-center gap-2 text-slate-600">
@@ -509,7 +529,7 @@ function SaveStatus({ state, savedAt, dirty, onRetry }: { state: SaveState; save
       ) : state === "error" ? (
         <>
           <CloudOff aria-hidden="true" className="size-4 text-red-600" />
-          <span className="text-red-700">Not saved.</span>
+          <span className="text-red-700">Not saved.{error ? ` ${error}` : ""}</span>
           <Button variant="link" size="sm" onClick={onRetry}>
             Try again
           </Button>

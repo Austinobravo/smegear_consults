@@ -1,3 +1,4 @@
+import { SESSION_HEADER, sessionKindForPath } from "@/lib/api/session-header";
 import type { FormValues } from "@/registration-engine/types";
 
 /**
@@ -8,6 +9,9 @@ import type { FormValues } from "@/registration-engine/types";
 export type FieldError = { path: string; message: string };
 export type ApiFailure = { ok: false; status: number; code: string; message: string; errors: FieldError[] };
 export type ApiResult<T> = { ok: true; data: T } | ApiFailure;
+
+/** Which of the browser's sessions this page acts as (it may hold a staff and a customer one). */
+const sessionKind = () => sessionKindForPath(window.location.pathname);
 
 const NETWORK_FAILURE: ApiFailure = {
   ok: false,
@@ -25,7 +29,7 @@ export async function send<T>(method: string, url: string, body?: unknown): Prom
       method,
       credentials: "same-origin",
       // The browser sets the multipart boundary itself.
-      headers: body === undefined || multipart ? {} : { "content-type": "application/json" },
+      headers: { [SESSION_HEADER]: sessionKind(), ...(body === undefined || multipart ? {} : { "content-type": "application/json" }) },
       body: body === undefined ? undefined : multipart ? body : JSON.stringify(body),
     });
     if (response.status === 204) return { ok: true, data: undefined as T };
@@ -85,6 +89,7 @@ export function uploadDocument(
     form.set("file", file);
     xhr.open("POST", `/api/v1/registrations/${applicationId}/documents`);
     xhr.withCredentials = true;
+    xhr.setRequestHeader(SESSION_HEADER, sessionKind());
     xhr.responseType = "json";
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable) onProgress(Math.min(99, (event.loaded / event.total) * 100));

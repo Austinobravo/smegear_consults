@@ -1,6 +1,8 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
+import { assignOwnIp } from "./support/customer";
+
 const pages = ["/", "/services", "/services/nafdac", "/about", "/how-it-works", "/contact", "/track"];
 
 test.describe("marketing pages", () => {
@@ -36,6 +38,7 @@ test.describe("marketing pages", () => {
   });
 
   test("the track page answers a lookup without revealing whether the reference exists", async ({ page }) => {
+    await assignOwnIp(page);
     await page.goto("/track");
     const form = page.getByRole("form", { name: "Track an application" });
     await form.getByRole("button", { name: "Track application" }).click();

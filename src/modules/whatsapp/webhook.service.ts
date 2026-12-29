@@ -164,7 +164,15 @@ async function handleStatus(update: StatusUpdate): Promise<boolean> {
   if (!next) return true;
   const db = getDb();
   const row = await db.whatsAppMessage.findUnique({ where: { providerMessageId: update.id }, select: { id: true, status: true, conversationMessageId: true, deliveredAt: true } });
-  if (!row) return false;
+  if (!row) {
+    // Test messages from the settings page are not stored, so this is the only place Meta's reason
+    // for refusing one shows up (e.g. 131042: no payment method). Code and title only: no number.
+    if (next === "FAILED") {
+      const error = update.errors?.[0];
+      log.warn("whatsapp.unstored_message_failed", { code: error?.code ?? null, title: error?.title?.slice(0, 200) ?? null });
+    }
+    return false;
+  }
   if (!row.status || !advances(row.status, next)) return true;
   const at = new Date(Number(update.timestamp) * 1000);
   const failureCode = next === "FAILED" ? `meta_${update.errors?.[0]?.code ?? "unknown"}` : null;

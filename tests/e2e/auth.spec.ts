@@ -2,6 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
 
 import { E2E_BREACHED_PASSWORD, e2eAdmin } from "./support/constants";
+import { assignOwnIp } from "./support/customer";
 import { codeFrom, linkFrom, waitForMail } from "./support/mailbox";
 
 // These flows read emails from the local mail catcher, which only exists when
@@ -59,6 +60,7 @@ test.describe("customer accounts", () => {
 
   test("register, confirm the email, sign in, see the account and sign out", async ({ page }, testInfo) => {
     const gsapWarnings = trackGsapWarnings(page);
+    await assignOwnIp(page);
     const email = uniqueEmail(testInfo.project.name);
     const started = new Date();
 
@@ -123,6 +125,7 @@ test.describe("customer accounts", () => {
   });
 
   test("a password from a known data breach is refused at sign-up", async ({ page }, testInfo) => {
+    await assignOwnIp(page);
     const email = uniqueEmail(testInfo.project.name);
     await page.goto("/register");
     await page.getByLabel("Full name").fill("Amina Bello");

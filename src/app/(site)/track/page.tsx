@@ -1,25 +1,16 @@
 import { Hash, ShieldCheck } from "lucide-react";
 import type { Metadata } from "next";
-import { Suspense } from "react";
-
 import { PageHero, Section } from "@/components/marketing/section";
 import { Reveal } from "@/components/motion/reveal";
 import { TrackForm } from "@/components/track/track-form";
 import { StatusBadge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { imagery } from "@/config/imagery";
-import { getCustomer } from "@/lib/auth/session";
 
 export const metadata: Metadata = {
   title: "Track your application",
   description: "Follow the progress of your SME GEAR registration with your reference number and email address.",
 };
-
-/** The form is the same for everyone; only its "open my dashboard" link depends on the session. */
-async function SessionAwareTrackForm() {
-  const customer = await getCustomer();
-  return <TrackForm signedIn={Boolean(customer)} />;
-}
 
 export default function TrackPage() {
   return (
@@ -35,9 +26,8 @@ export default function TrackPage() {
           <Card>
             <CardContent className="flex flex-col gap-5">
               <h2 className="text-xl font-bold">Track an application</h2>
-              <Suspense fallback={<TrackForm signedIn={false} />}>
-                <SessionAwareTrackForm />
-              </Suspense>
+              {/* One form for everyone, never swapped after loading, so an early answer is not lost. */}
+              <TrackForm />
               <p className="flex items-start gap-2 text-xs text-slate-600">
                 <ShieldCheck aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-brand-600" />
                 For your privacy this page shows only the status. Sign in to see names, documents and messages.

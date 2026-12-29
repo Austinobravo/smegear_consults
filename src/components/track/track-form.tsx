@@ -43,7 +43,7 @@ function nextStep(status: ApplicationStatus, hasAccount: boolean): string {
   }
 }
 
-export function TrackForm({ signedIn }: { signedIn: boolean }) {
+export function TrackForm() {
   const [state, action] = useActionState(trackAction, initial);
   const errors = state.fieldErrors ?? {};
   return (
@@ -71,12 +71,12 @@ export function TrackForm({ signedIn }: { signedIn: boolean }) {
           Track application
         </SubmitButton>
       </form>
-      {state.status === "found" && state.application ? <TrackResult application={state.application} signedIn={signedIn} /> : null}
+      {state.status === "found" && state.application ? <TrackResult application={state.application} /> : null}
     </div>
   );
 }
 
-function TrackResult({ application, signedIn }: { application: TrackedApplication; signedIn: boolean }) {
+function TrackResult({ application }: { application: TrackedApplication }) {
   const heading = useRef<HTMLHeadingElement>(null);
   // Screen-reader and keyboard users land on the answer rather than staying on the button.
   useEffect(() => heading.current?.focus(), [application]);
@@ -113,8 +113,9 @@ function TrackResult({ application, signedIn }: { application: TrackedApplicatio
       ) : null}
       {application.hasAccount ? (
         <Button asChild variant="outline" className="w-fit">
-          <Link href={signedIn ? "/account" : "/login?next=/account"}>
-            {signedIn ? "Open my dashboard" : "Sign in for the full details"}
+          {/* The dashboard sends anyone not signed in to sign in first, then back. */}
+          <Link href="/account">
+            See full details in your dashboard
             <ArrowRight aria-hidden="true" />
           </Link>
         </Button>

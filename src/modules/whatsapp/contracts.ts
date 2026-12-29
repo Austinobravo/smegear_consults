@@ -52,7 +52,9 @@ export const whatsappTestBody = z
   .strictObject({ phone: z.string().trim().min(7).max(20).meta({ description: "International (+234…) or Nigerian local format." }) })
   .meta({ id: "WhatsAppTestRequest" });
 
-export const whatsappTestResult = z.strictObject({ providerMessageId: z.string() }).meta({ id: "WhatsAppTestResult" });
+export const whatsappTestResult = z
+  .strictObject({ providerMessageId: z.string(), template: z.string().meta({ description: "The template sent: one in use, or Meta's hello_world before any is." }) })
+  .meta({ id: "WhatsAppTestResult" });
 
 export const whatsappSimulateBody = z
   .strictObject({

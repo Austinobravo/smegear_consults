@@ -189,7 +189,7 @@ export function SyncTemplatesButton() {
   );
 }
 
-/** Sends Meta's hello_world template to a phone, to prove the setup end to end. */
+/** Sends a template in use (sample details) to a phone, to prove the setup end to end. */
 export function TestMessageForm() {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
@@ -203,7 +203,7 @@ export function TestMessageForm() {
   }
   return (
     <form onSubmit={submit} className="flex flex-col gap-3">
-      <Field id="wa-test-phone" label="Your WhatsApp number" required description="Sends Meta's standard hello_world message. Meta may charge for it.">
+      <Field id="wa-test-phone" label="Your WhatsApp number" required description="Sends one of your templates in use, with sample details. Meta may charge for it.">
         {(control) => <Input {...control} name="phone" type="tel" autoComplete="tel" placeholder="+234 803 123 4567" className="max-w-xs" />}
       </Field>
       <div>

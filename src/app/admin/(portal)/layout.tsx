@@ -5,8 +5,8 @@ import { Suspense } from "react";
 import { adminSignOutAction } from "@/app/admin/actions";
 import { AdminNav, StaticAdminNav } from "@/components/admin/admin-nav";
 import { ADMIN_NAV } from "@/components/admin/nav-items";
+import { ConfirmSignOut } from "@/components/auth/confirm-sign-out";
 import { LogoMark } from "@/components/shared/logo";
-import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/states";
 import { requireAdmin } from "@/lib/auth/session";
 import { getAdminSummary } from "@/modules/administration/staff.service";
@@ -33,11 +33,9 @@ async function StaffBadge() {
         <p className="text-sm font-semibold text-white">{summary?.fullName}</p>
         <p className="text-xs text-brand-200">{summary?.roleName}</p>
       </div>
-      <form action={adminSignOutAction}>
-        <Button type="submit" variant="inverse" size="sm">
-          Sign out
-        </Button>
-      </form>
+      <ConfirmSignOut action={adminSignOutAction} variant="inverse" size="sm" description="You will need your password and an emailed code to sign in again.">
+        Sign out
+      </ConfirmSignOut>
     </div>
   );
 }

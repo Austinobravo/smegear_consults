@@ -65,4 +65,7 @@ export const RATE_LIMITS = {
   whatsappInboundContact: { limit: 60, windowSeconds: 60 * 60 },
   /** Admins sending a WhatsApp test message (each one is a real, charged message). */
   whatsappTestActor: { limit: 10, windowSeconds: 60 * 60 },
+  /** Public "track an application" lookups, per visitor and per reference (stops guessing the email for a known reference). */
+  trackIp: { limit: 20, windowSeconds: 15 * 60 },
+  trackReference: { limit: 10, windowSeconds: 15 * 60 },
 } as const satisfies Record<string, RateLimitRule>;

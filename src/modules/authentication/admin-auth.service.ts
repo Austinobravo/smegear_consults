@@ -35,8 +35,8 @@ export const ADMIN_OTP = {
 } as const;
 
 export const ADMIN_SESSION = {
-  maxAgeSeconds: 8 * 60 * 60,
-  idleSeconds: 30 * 60,
+  maxAgeSeconds: 24 * 60 * 60,
+  idleSeconds: 8 * 60 * 60,
   touchIntervalSeconds: 60,
 } as const;
 

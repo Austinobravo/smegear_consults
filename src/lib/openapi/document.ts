@@ -1260,7 +1260,7 @@ export const OPERATIONS: readonly Operation[] = [
     path: "/admin/whatsapp/test",
     tag: "WhatsApp",
     summary: "Send a WhatsApp test message",
-    description: "Sends Meta's `hello_world` template to a number. A real message that Meta may charge for. Audited with the number masked.",
+    description: "Sends one of the customer templates in use, filled with its example values (or Meta's `hello_world` before any is in use; Meta sends that only from its test numbers). A real message that Meta may charge for. Audited with the number masked.",
     auth: ["admin"],
     permission: "notifications.settings",
     body: { schema: whatsappTestBody },

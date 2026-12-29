@@ -14,6 +14,7 @@ import { consumeRateLimit, RATE_LIMITS, resetRateLimit } from "@/lib/rate-limit"
 import { passwordBreachStatus } from "@/lib/security/breached-passwords";
 import type { RequestMeta } from "@/lib/security/request-meta";
 import { recordAudit } from "@/modules/audit/audit.service";
+import { linkStaffFiledApplicationsSafely } from "@/modules/registrations/account-link.service";
 
 import type { RegisterInput } from "./auth.schema";
 import { getDummyPasswordHash } from "./dummy-hash";
@@ -155,6 +156,8 @@ export async function verifyEmail(token: string, meta: RequestMeta): Promise<{ o
   if (!userId) return { ok: false };
   await getDb().user.update({ where: { id: userId }, data: { emailVerifiedAt: new Date() } });
   await recordAudit({ actorType: "USER", actorId: userId, action: "customer.email_verified", entityType: "User", entityId: userId, meta });
+  // Now that the address is proven, applications staff filed for it join the account.
+  await linkStaffFiledApplicationsSafely(userId);
   return { ok: true };
 }
 
@@ -231,6 +234,8 @@ export async function authenticateCustomer(email: string, password: string, meta
     return created;
   });
   await resetRateLimit(`login:account:${subjectKey(email)}`);
+  // Picks up anything staff filed for this (confirmed) address since the last sign-in.
+  if (user.emailVerifiedAt) await linkStaffFiledApplicationsSafely(user.id);
   return { ok: true, userId: user.id, sessionId: session.id };
 }
 
@@ -333,6 +338,7 @@ export async function resetPassword(
     return updated;
   });
   await deliverNow({ to: user.email, ...passwordChangedEmail({ name: user.fullName }) }, { label: "password-changed notice" });
+  await linkStaffFiledApplicationsSafely(userId);
   return { ok: true };
 }
 

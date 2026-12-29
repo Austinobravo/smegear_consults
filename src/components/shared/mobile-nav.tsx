@@ -4,7 +4,7 @@ import { ArrowRight, Menu, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Dialog as DialogPrimitive } from "radix-ui";
-import { useRef, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 
 import { EASE, gsap, MOTION_OK, useGSAP } from "@/components/motion/gsap";
 import { Button } from "@/components/ui/button";
@@ -14,7 +14,8 @@ import { cn } from "@/lib/utils";
 import { Logo } from "./logo";
 import { isActivePath } from "./nav-links";
 
-type MobileNavProps = { items: readonly NavItem[]; cta: NavItem; account?: NavItem };
+/** `account` is the sign-in or dashboard link, rendered by the server (it depends on the session). */
+type MobileNavProps = { items: readonly NavItem[]; cta: NavItem; account?: ReactNode };
 
 const ITEMS = "[data-menu-item]";
 
@@ -137,11 +138,10 @@ function MobileLinks({ items, cta, account, onNavigate }: MobileNavProps & { onN
         );
       })}
       {account ? (
-        <Button asChild variant="outline" size="lg" className="mt-4" data-menu-item="">
-          <Link href={account.href} onClick={onNavigate}>
-            {account.label}
-          </Link>
-        </Button>
+        // Following the link inside closes the menu, like the other links.
+        <div className="mt-4 flex flex-col" data-menu-item="" onClickCapture={onNavigate}>
+          {account}
+        </div>
       ) : null}
       <Button asChild variant="accent" size="lg" className={account ? "mt-2" : "mt-4"} data-menu-item="">
         <Link href={cta.href} onClick={onNavigate}>

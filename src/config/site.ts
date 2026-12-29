@@ -32,6 +32,8 @@ export const siteConfig = {
 
   /** Signed-in customers are sent on to their account by the login page. */
   account: { label: "Sign in", href: "/login" } satisfies NavItem,
+  /** Shown in place of "Sign in" while a customer is signed in. */
+  dashboard: { label: "Dashboard", href: "/account" } satisfies NavItem,
 
   /**
    * Official contact channels. Empty values are not rendered anywhere.
@@ -53,7 +55,7 @@ export const siteConfig = {
   features: {
     onlineApplications: true,
     accounts: true,
-    applicationTracking: false,
+    applicationTracking: true,
   },
 } as const;
 

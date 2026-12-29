@@ -16,6 +16,7 @@ import { normalizePhone } from "@/registration-engine/formats";
 import { contactName, contactPhone } from "./contacts.service";
 import { decryptContent } from "./outbox.service";
 import { maskPhone, toWaDigits } from "./phone";
+import { parseTemplateBody } from "./template-rules";
 import { processWebhookEvents, storeWebhook } from "./webhook.service";
 
 /**
@@ -55,30 +56,48 @@ export async function whatsappOverview(): Promise<WhatsAppOverview> {
 }
 
 /**
- * Sends Meta's built-in `hello_world` template to a number, to prove the token, number id and
- * delivery work. Not queued: the answer is immediate. Each test is a real, charged message,
- * so it is rate limited and audited (with the number masked).
+ * Sends a template to a number, to prove the token, number id and delivery work: one of our own
+ * templates in use (filled with its example values), or Meta's `hello_world` before any is in use.
+ * Meta only lets `hello_world` go out from its public test numbers (error 131058), so a real
+ * business number needs an approved template. Not queued: the answer is immediate. Each test is
+ * a real, charged message, so it is rate limited and audited (with the number masked).
  */
 export async function sendTestMessage(
   adminId: string,
   phone: string,
   context: Context = {},
-): Promise<{ ok: true; providerMessageId: string } | { ok: false; reason: "invalid_phone" | "not_configured" } | { ok: false; reason: "rate_limited"; retryAfterSeconds: number } | { ok: false; reason: "provider"; code: string }> {
+): Promise<{ ok: true; providerMessageId: string; template: string } | { ok: false; reason: "invalid_phone" | "not_configured" } | { ok: false; reason: "rate_limited"; retryAfterSeconds: number } | { ok: false; reason: "provider"; code: string }> {
   const e164 = normalizePhone(phone);
   if (!e164) return { ok: false, reason: "invalid_phone" };
   const provider = getWhatsAppProvider();
   if (!provider) return { ok: false, reason: "not_configured" };
   const limit = await consumeRateLimit(`whatsapp-test:ADMIN:${adminId}`, RATE_LIMITS.whatsappTestActor);
   if (!limit.allowed) return { ok: false, reason: "rate_limited", retryAfterSeconds: limit.retryAfterSeconds };
+  const template = await testTemplate();
   try {
-    const sent = await provider.sendTemplate(toWaDigits(e164), { name: "hello_world", language: "en_US", params: [] });
-    await recordAudit({ actorType: "ADMIN", actorId: adminId, action: "whatsapp.test_sent", meta: context.meta, requestId: context.requestId, metadata: { to: maskPhone(e164), ok: true } });
-    return { ok: true, providerMessageId: sent.providerMessageId };
+    const sent = await provider.sendTemplate(toWaDigits(e164), template);
+    await recordAudit({ actorType: "ADMIN", actorId: adminId, action: "whatsapp.test_sent", meta: context.meta, requestId: context.requestId, metadata: { to: maskPhone(e164), ok: true, template: template.name } });
+    return { ok: true, providerMessageId: sent.providerMessageId, template: template.name };
   } catch (error) {
     const code = error instanceof WhatsAppProviderError ? error.code : "unexpected_error";
-    await recordAudit({ actorType: "ADMIN", actorId: adminId, action: "whatsapp.test_sent", meta: context.meta, requestId: context.requestId, metadata: { to: maskPhone(e164), ok: false, code } });
+    await recordAudit({ actorType: "ADMIN", actorId: adminId, action: "whatsapp.test_sent", meta: context.meta, requestId: context.requestId, metadata: { to: maskPhone(e164), ok: false, code, template: template.name } });
     return { ok: false, reason: "provider", code };
   }
+}
+
+/** A customer-facing template in use (the submitted notice first), else Meta's hello_world. */
+async function testTemplate(): Promise<{ name: string; language: string; params: string[] }> {
+  const candidates = await getDb().whatsAppTemplate.findMany({
+    where: { status: "ACTIVE", NOT: { purpose: { startsWith: "management." } } },
+    orderBy: [{ purpose: "asc" }, { name: "asc" }],
+    select: { name: true, language: true, body: true, purpose: true },
+  });
+  const ordered = [...candidates.filter((t) => t.purpose === "application.submitted"), ...candidates.filter((t) => t.purpose !== "application.submitted")];
+  for (const template of ordered) {
+    const parsed = parseTemplateBody(template.body, template.purpose);
+    if (parsed.ok) return { name: template.name, language: template.language, params: parsed.examples };
+  }
+  return { name: "hello_world", language: "en_US", params: [] };
 }
 
 /**

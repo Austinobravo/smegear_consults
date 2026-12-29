@@ -24,6 +24,15 @@ async function expectAccessible(page: Page) {
   expect(violations, page.url()).toEqual([]);
 }
 
+/** The header's account link; on phones it sits in the menu. */
+async function accountLink(page: Page, project: string, name: string) {
+  if (project === "mobile") {
+    await page.getByRole("button", { name: "Open menu" }).click();
+    return page.getByRole("dialog").getByRole("link", { name, exact: true });
+  }
+  return page.getByRole("banner").getByRole("link", { name, exact: true });
+}
+
 /** Open the link from an email on this app, whatever host the email names. */
 async function openEmailLink(page: Page, link: string) {
   const url = new URL(link);
@@ -75,15 +84,40 @@ test.describe("customer accounts", () => {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Welcome, Amina");
     await expectAccessible(page);
 
+    // The account menu links its pages and marks the current one.
+    const accountNav = page.getByRole("navigation", { name: "Your account" });
+    await expect(accountNav.getByRole("link", { name: "Dashboard" })).toHaveAttribute("aria-current", "page");
+    await accountNav.getByRole("link", { name: "Notifications & WhatsApp" }).click();
+    await expect(page).toHaveURL(/\/account\/notifications$/);
+    await expect(accountNav.getByRole("link", { name: "Notifications & WhatsApp" })).toHaveAttribute("aria-current", "page");
+    await accountNav.getByRole("link", { name: "Dashboard" }).click();
+    await expect(page).toHaveURL(/\/account$/);
+
+    // Signed in, the header offers the dashboard instead of "Sign in".
+    await page.goto("/");
+    await expect(await accountLink(page, testInfo.project.name, "Dashboard")).toHaveAttribute("href", "/account");
+    await page.keyboard.press("Escape");
+
     // A customer session is not a staff session.
     await page.goto("/admin");
     await expect(page).toHaveURL(/\/admin\/login$/);
 
     await page.goto("/account");
+    // Signing out asks first; "Stay signed in" keeps the session.
     await page.getByRole("button", { name: "Sign out", exact: true }).click();
+    const confirmCustomer = page.getByRole("dialog", { name: "Sign out?" });
+    await expect(confirmCustomer).toBeVisible();
+    await expectAccessible(page);
+    await confirmCustomer.getByRole("button", { name: "Stay signed in" }).click();
+    await expect(confirmCustomer).toBeHidden();
+    await expect(page).toHaveURL(/\/account$/);
+    await page.getByRole("button", { name: "Sign out", exact: true }).click();
+    await page.getByRole("dialog", { name: "Sign out?" }).getByRole("button", { name: "Sign out" }).click();
     await expect(page).toHaveURL(/\/$/);
     await page.goto("/account");
     await expect(page).toHaveURL(/\/login\?next=%2Faccount$/);
+    await page.goto("/");
+    await expect(await accountLink(page, testInfo.project.name, "Sign in")).toHaveAttribute("href", "/login");
 
     expect(gsapWarnings).toEqual([]);
   });
@@ -149,6 +183,7 @@ test.describe("staff sign-in", () => {
     await expectAccessible(page);
 
     await page.getByRole("button", { name: "Sign out" }).click();
+    await page.getByRole("dialog", { name: "Sign out?" }).getByRole("button", { name: "Sign out" }).click();
     await expect(page).toHaveURL(/\/admin\/login\?signedOut=1$/);
     await page.goto("/admin");
     await expect(page).toHaveURL(/\/admin\/login$/);

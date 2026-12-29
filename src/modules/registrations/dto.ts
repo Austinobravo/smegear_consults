@@ -140,10 +140,12 @@ export function toDetail(row: DetailRow) {
   const business = row.businessDetail;
   return {
     ...toSummary(row),
-    applicant: row.guestApplicant
-      ? { kind: "guest" as const, ...row.guestApplicant }
-      : row.applicant
-        ? { kind: "customer" as const, fullName: row.applicant.fullName, email: row.applicant.email, phone: null }
+    // An account comes first: staff-filed applications move into the applicant's account once
+    // they confirm the same email, and the phone staff took down is still worth showing.
+    applicant: row.applicant
+      ? { kind: "customer" as const, fullName: row.applicant.fullName, email: row.applicant.email, phone: row.guestApplicant?.phone ?? null }
+      : row.guestApplicant
+        ? { kind: "guest" as const, ...row.guestApplicant }
         : row.onBehalfOfName
           ? { kind: "on_behalf" as const, fullName: row.onBehalfOfName, email: row.onBehalfOfEmail, phone: null }
           : null,

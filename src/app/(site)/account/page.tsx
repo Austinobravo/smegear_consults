@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 
 import { signOutAction, signOutEverywhereAction } from "@/app/(site)/(auth)/actions";
+import { ConfirmSignOut } from "@/components/auth/confirm-sign-out";
 import { BreachedPasswordForm, ResendVerificationForm } from "@/components/auth/customer-forms";
 import { Container } from "@/components/marketing/section";
 import { Reveal } from "@/components/motion/reveal";
@@ -121,7 +122,7 @@ async function AccountContent({ searchParams }: { searchParams: PageProps<"/acco
       {profile.emailVerified ? null : (
         <Alert variant="warning" title="Please confirm your email address">
           <div className="flex flex-col gap-3">
-            <p>You can fill in applications now, but we need a confirmed address before you submit. Check your inbox for our link.</p>
+            <p>You can fill in applications now, but we need a confirmed address before you submit. Confirming it also brings in any application our team started for you with this email. Check your inbox for our link.</p>
             <ResendVerificationForm />
           </div>
         </Alert>
@@ -263,18 +264,20 @@ async function AccountContent({ searchParams }: { searchParams: PageProps<"/acco
               </h2>
               <p className="text-sm text-slate-600">Lost a device or signed in on a shared computer? Sign out everywhere to end every session.</p>
               <div className="flex flex-wrap gap-3">
-                <form action={signOutAction}>
-                  <Button type="submit" variant="outline">
-                    <LogOut aria-hidden="true" />
-                    Sign out
-                  </Button>
-                </form>
-                <form action={signOutEverywhereAction}>
-                  <Button type="submit" variant="ghost">
-                    <MailWarning aria-hidden="true" />
-                    Sign out everywhere
-                  </Button>
-                </form>
+                <ConfirmSignOut action={signOutAction}>
+                  <LogOut aria-hidden="true" />
+                  Sign out
+                </ConfirmSignOut>
+                <ConfirmSignOut
+                  action={signOutEverywhereAction}
+                  variant="ghost"
+                  title="Sign out everywhere?"
+                  description="This ends your session on every phone and computer, including this one. You will need your email and password to sign in again."
+                  confirmLabel="Sign out everywhere"
+                >
+                  <MailWarning aria-hidden="true" />
+                  Sign out everywhere
+                </ConfirmSignOut>
               </div>
             </CardContent>
           </Card>

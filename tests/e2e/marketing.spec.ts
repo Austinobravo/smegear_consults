@@ -35,6 +35,22 @@ test.describe("marketing pages", () => {
     await expect(page.getByRole("heading", { name: "What you will need" })).toBeVisible();
   });
 
+  test("the track page answers a lookup without revealing whether the reference exists", async ({ page }) => {
+    await page.goto("/track");
+    const form = page.getByRole("form", { name: "Track an application" });
+    await form.getByRole("button", { name: "Track application" }).click();
+    await expect(form.getByText("Enter the reference from your confirmation email.")).toBeVisible();
+
+    await form.getByLabel("Application reference").fill("SMG-COY-2612-7KQ4M9");
+    await form.getByLabel("Email address").fill("nobody@example.com");
+    await form.getByRole("button", { name: "Track application" }).click();
+    await expect(form.getByText(/We could not find an application with that reference and email/)).toBeVisible({ timeout: 20_000 });
+    await expect(form.getByLabel("Email address")).toHaveValue("nobody@example.com");
+
+    const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
+    expect(results.violations.map((v) => `${v.id}: ${v.help}`)).toEqual([]);
+  });
+
   test("unknown service returns the 404 page", async ({ page }) => {
     const response = await page.goto("/services/not-a-service");
     expect(response?.status()).toBe(404);

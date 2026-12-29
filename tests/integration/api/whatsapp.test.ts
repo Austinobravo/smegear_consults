@@ -33,6 +33,7 @@ import { PUT as templatePut } from "@/app/api/v1/admin/whatsapp/templates/[id]/r
 import { POST as submitRoute } from "@/app/api/v1/admin/whatsapp/templates/[id]/submit/route";
 import { GET as templatesGet, POST as templatesPost } from "@/app/api/v1/admin/whatsapp/templates/route";
 import { POST as syncRoute } from "@/app/api/v1/admin/whatsapp/templates/sync/route";
+import { POST as testRoute } from "@/app/api/v1/admin/whatsapp/test/route";
 import { POST as dismissRoute } from "@/app/api/v1/admin/whatsapp/unmatched/[id]/dismiss/route";
 import { POST as linkUnmatchedRoute } from "@/app/api/v1/admin/whatsapp/unmatched/[id]/link/route";
 import { GET as unmatchedRoute } from "@/app/api/v1/admin/whatsapp/unmatched/route";
@@ -658,5 +659,37 @@ describe("status and deliveries", () => {
     const result = await call(customerMessagesPost, { method: "POST", params: { id: app.id }, json: { body: "Portal question" } });
     expect(result.status).toBe(201);
     expect(result.body!.data.channel).toBe("PORTAL");
+  });
+});
+
+describe("test message", () => {
+  it("sends a customer template in use with example values, and hello_world only before any is in use", async () => {
+    const admin = await createStaff(t.prisma);
+    asStaff(admin);
+    const phone = `+${randomPhone()}`;
+    await t.prisma.whatsAppTemplate.updateMany({ where: { status: "ACTIVE" }, data: { status: "DRAFT" } });
+
+    const before = await call(testRoute, { method: "POST", json: { phone } });
+    expect(before.status, JSON.stringify(before.body)).toBe(200);
+    expect(before.body!.data.template).toBe("hello_world");
+    expect(sent.at(-1)).toMatchObject({ kind: "template", template: "hello_world", params: [] });
+
+    await activateDefaults();
+    const after = await call(testRoute, { method: "POST", json: { phone } });
+    expect(after.status).toBe(200);
+    expect(after.body!.data.template).toBe("smegear_application_received");
+    expect(sent.at(-1)).toMatchObject({ kind: "template", template: "smegear_application_received" });
+    expect(sent.at(-1)!.params!.length).toBeGreaterThan(0);
+    expect(sent.at(-1)!.params!.every((value) => value.length > 0)).toBe(true);
+  });
+
+  it("explains Meta's refusal to send hello_world from a real business number", async () => {
+    const admin = await createStaff(t.prisma);
+    asStaff(admin);
+    await t.prisma.whatsAppTemplate.updateMany({ where: { status: "ACTIVE" }, data: { status: "DRAFT" } });
+    nextFailure = new WhatsAppProviderError("rejected_131058", false);
+    const result = await call(testRoute, { method: "POST", json: { phone: `+${randomPhone()}` } });
+    expect(result).toMatchObject({ status: 502, body: { code: "PROVIDER_ERROR" } });
+    expect(result.body!.message).toMatch(/only sends its sample hello_world message from test numbers/);
   });
 });

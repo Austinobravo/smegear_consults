@@ -17,7 +17,7 @@ const rules = REGISTRATION_RULES.company;
 
 export const cacCompanyDefinition = {
   slug: "cac-company",
-  version: 2,
+  version: 3,
   title: "CAC Company Registration",
   intro:
     "Incorporation of a private company limited by shares. You will need details of every director and shareholder, and a witness.",
@@ -100,13 +100,19 @@ export const cacCompanyDefinition = {
         {
           key: "shareholders",
           title: "Shareholders",
-          description: "Each shareholder's number of shares. The total and each person's percentage are worked out for you.",
+          description:
+            "Each shareholder's number of shares. The total and each person's percentage are worked out for you. A director who is also a shareholder can be filled in from their director details.",
           fields: [
             {
               type: "group",
               key: "shareholders",
               label: "Shareholders",
               repeat: { min: 1, max: rules.maxShareholders, itemLabel: "Shareholder", addLabel: "Add a shareholder" },
+              copyFrom: {
+                group: "directors",
+                itemLabel: "director",
+                fields: ["surname", "firstName", "otherName", "dateOfBirth", "gender", "nationality", "phone", "email", "homeAddress"],
+              },
               fields: [
                 ...surnameFields({ uppercase: true }),
                 dateOfBirthField({ minAgeYears: 0 }),
@@ -126,7 +132,9 @@ export const cacCompanyDefinition = {
                   integer: true,
                   min: 1,
                   max: rules.maxSharesPerShareholder,
-                  example: "500000",
+                  grouping: true,
+                  shareOfTotal: true,
+                  example: "500,000",
                 },
                 addressGroup("homeAddress", "Home address", { buildingName: true }),
               ],

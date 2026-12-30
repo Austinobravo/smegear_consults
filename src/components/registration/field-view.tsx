@@ -9,8 +9,11 @@ import { Checkbox, Input, Radio, Select, Textarea } from "@/components/ui/input"
 import { FileUpload, type UploadState } from "@/components/uploads/file-upload";
 import { cn, formatBytes } from "@/lib/utils";
 import { isVisible } from "@/registration-engine/conditions";
+import { dateBounds, dateProblem } from "@/registration-engine/dates";
 import type { Field, FileField, FormValue, FormValues, GroupField } from "@/registration-engine/types";
 
+import { AddAllButton, CopyNotice, FillFromPicker, ShareHint, ShareTable, useCopyFrom } from "./group-tools";
+import { NumberInput } from "./number-input";
 import { getAt, hasErrorWithin, type Path, pathKey } from "./values";
 
 export type FileInfo = { filename: string; bytes: number; mime: string };
@@ -33,6 +36,10 @@ export type FormContextValue = {
   retryUpload: (field: FileField, path: Path) => void;
   addItem: (path: Path) => void;
   removeItem: (path: Path, index: number) => void;
+  /** Today (YYYY-MM-DD, UTC as the server counts it), once the page runs in the browser; null while rendering on the server. */
+  today: string | null;
+  /** Replaces a whole list (filling items in from another group, or undoing that); clears the list's errors. */
+  replaceList: (path: Path, list: FormValues[]) => void;
 };
 
 export const FormContext = createContext<FormContextValue | null>(null);
@@ -60,7 +67,7 @@ function CorrectionFlag() {
 const asText = (value: FormValue) => (typeof value === "string" || typeof value === "number" ? String(value) : "");
 
 /** One field of a definition, rendered from data. Hidden fields render nothing. */
-export function FieldView({ field, path, scope }: { field: Field; path: Path; scope: FormValues }) {
+export function FieldView({ field, path, scope, siblings = [] }: { field: Field; path: Path; scope: FormValues; siblings?: readonly Field[] }) {
   const form = useForm();
   if (!isVisible(field, scope, form.root)) return null;
   if (field.type === "group") return <GroupView field={field} path={path} scope={scope} />;
@@ -68,8 +75,11 @@ export function FieldView({ field, path, scope }: { field: Field; path: Path; sc
 
   const id = fieldId(path);
   const key = pathKey(path);
-  const error = form.errors[key];
   const value = scope[field.key];
+  // A date the server will refuse is pointed out as soon as it is picked, in the server's words.
+  const afterLabel = field.type === "date" && field.after ? siblings.find((f) => f.key === field.after)?.label : undefined;
+  const dateError = field.type === "date" && form.today ? dateProblem(field, value, form.today, scope, afterLabel) : null;
+  const error = form.errors[key] ?? dateError ?? undefined;
   const flagged = form.flagged.fields.has(stripIndexes(path));
   const label = (
     <>
@@ -166,19 +176,34 @@ export function FieldView({ field, path, scope }: { field: Field; path: Path; sc
                 ))}
               </Select>
             );
-          case "number":
+          case "number": {
+            // In a repeating group the path ends [..., list, index, key]: the hint compares the item with its siblings.
+            const index = path.at(-2);
+            const siblings = getAt(form.root, path.slice(0, -2));
+            const hintId = `${id}-share`;
+            const showShare = field.shareOfTotal && typeof index === "number" && Array.isArray(siblings);
             return (
-              <Input
-                {...control}
-                type="text"
-                inputMode={field.integer ? "numeric" : "decimal"}
-                value={asText(value)}
-                disabled={form.disabled}
-                onChange={(event) => set(event.target.value.replace(/[^\d.]/g, ""))}
-              />
+              <>
+                <NumberInput
+                  {...control}
+                  aria-describedby={showShare ? [control["aria-describedby"], hintId].filter(Boolean).join(" ") : control["aria-describedby"]}
+                  value={asText(value).replace(/,/g, "")}
+                  integer={field.integer}
+                  grouping={field.grouping}
+                  disabled={form.disabled}
+                  onValueChange={(digits) => set(digits)}
+                />
+                {showShare ? <ShareHint items={siblings as FormValues[]} index={index} fieldKey={field.key} id={hintId} /> : null}
+              </>
             );
-          case "date":
-            return <Input {...control} type="date" value={asText(value)} disabled={form.disabled} onChange={(event) => set(event.target.value)} />;
+          }
+          case "date": {
+            // The picker only offers dates that can be accepted (an 18-year-old's latest birthday, and so on).
+            const { min, max } = form.today ? dateBounds(field, form.today, scope) : {};
+            return (
+              <Input {...control} type="date" min={min} max={max} value={asText(value)} disabled={form.disabled} onChange={(event) => set(event.target.value)} />
+            );
+          }
           case "email":
             return (
               <Input
@@ -309,14 +334,25 @@ function GroupView({ field, path, scope }: { field: GroupField; path: Path; scop
         <legend className="px-1 text-base font-semibold text-slate-900">{field.label}</legend>
         {field.description ? <p className="-mt-2 text-sm text-slate-600">{field.description}</p> : null}
         {field.fields.map((child) => (
-          <FieldView key={child.key} field={child} path={[...path, child.key]} scope={item} />
+          <FieldView key={child.key} field={child} path={[...path, child.key]} scope={item} siblings={field.fields} />
         ))}
       </fieldset>
     );
   }
 
   const items = Array.isArray(value) ? (value as FormValues[]) : [];
-  const { min, max, itemLabel, addLabel } = field.repeat;
+  return <RepeatingGroupView field={field} path={path} items={items} error={error} />;
+}
+
+function RepeatingGroupView({ field, path, items, error }: { field: GroupField; path: Path; items: FormValues[]; error: string | undefined }) {
+  const form = useForm();
+  const key = pathKey(path);
+  const { min, max, itemLabel, addLabel } = field.repeat!;
+  // Only top-level groups are copied from (a shareholder from a director).
+  const sourceValue = field.copyFrom ? form.root[field.copyFrom.group] : undefined;
+  const sources = Array.isArray(sourceValue) ? (sourceValue as FormValues[]) : [];
+  const copy = useCopyFrom(field, items, sources, (list) => form.replaceList(path, list), { filesLocked: form.filesLocked });
+  const shareField = field.fields.find((f) => f.type === "number" && f.shareOfTotal);
   return (
     <section aria-labelledby={`${fieldId(path)}-title`} className="flex flex-col gap-4">
       <div>
@@ -334,6 +370,8 @@ function GroupView({ field, path, scope }: { field: GroupField; path: Path; scop
           {error}
         </p>
       ) : null}
+      <AddAllButton copy={copy} field={field} disabled={form.disabled} />
+      {copy.notice && copy.notice.index === null ? <CopyNotice notice={copy.notice} onUndo={copy.undo} onDismiss={copy.dismiss} /> : null}
       <ol className="flex flex-col gap-4">
         {items.map((item, index) => (
           <li
@@ -357,12 +395,15 @@ function GroupView({ field, path, scope }: { field: GroupField; path: Path; scop
                 </Button>
               ) : null}
             </div>
+            <FillFromPicker copy={copy} items={items} index={index} disabled={form.disabled} />
+            {copy.notice && copy.notice.index === index ? <CopyNotice notice={copy.notice} onUndo={copy.undo} onDismiss={copy.dismiss} /> : null}
             {field.fields.map((child) => (
-              <FieldView key={child.key} field={child} path={[...path, index, child.key]} scope={item ?? {}} />
+              <FieldView key={child.key} field={child} path={[...path, index, child.key]} scope={item ?? {}} siblings={field.fields} />
             ))}
           </li>
         ))}
       </ol>
+      {shareField ? <ShareTable field={field} items={items} fieldKey={shareField.key} /> : null}
       {items.length < max ? (
         <Button variant="outline" className="w-fit" disabled={form.disabled} onClick={() => form.addItem(path)}>
           <Plus aria-hidden="true" />

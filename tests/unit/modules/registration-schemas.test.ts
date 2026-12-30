@@ -170,6 +170,13 @@ describe("service rules", () => {
       (v.shareholders as FormValues[])[0]!.sharesAllotted = "1.5";
     }).values;
     expect(issuesFor("cac-company", bad)).toEqual(["shareholders.0.sharesAllotted"]);
+    // Thousands separators are fine; badly placed commas are refused rather than guessed at.
+    const withCommas = (shares: string) =>
+      registrationFixture("cac-company", (v) => {
+        (v.shareholders as FormValues[])[0]!.sharesAllotted = shares;
+      }).values;
+    expect(issuesFor("cac-company", withCommas("1,500,000"))).toEqual([]);
+    expect(issuesFor("cac-company", withCommas("1,50,0000"))).toEqual(["shareholders.0.sharesAllotted"]);
   });
 
   it("requires distinct trustees and enough proposed names for an unreserved NGO name", () => {

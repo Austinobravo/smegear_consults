@@ -141,6 +141,109 @@ test.describe("customer applications", () => {
     const file = await page.request.get(download.headers()["location"]!);
     expect((await file.body()).subarray(0, 5).toString("latin1")).toBe("%PDF-");
   });
+
+  test("company shareholders: fill in from the directors, shares with commas and percentages", async ({ page }, testInfo) => {
+    test.setTimeout(180_000);
+    const baseURL = testInfo.project.use.baseURL!;
+    await registerAndSignIn(page, `e2e.shares.${testInfo.project.name}.${Date.now()}@smegear.test`);
+    await page.goto("/account/apply/cac-company");
+    await page.getByRole("checkbox").check();
+    await page.getByRole("button", { name: "Start application" }).click();
+    await expect(page).toHaveURL(/\/account\/applications\/[0-9a-f-]{36}\/edit$/, SLOW);
+    const id = /applications\/([0-9a-f-]{36})/.exec(page.url())![1]!;
+
+    // The company and director steps are saved through the form's own API, so the test can start at the shareholders.
+    const headers = { origin: baseURL, "x-smegear-session": "customer" };
+    const upload = async (documentType: string) => {
+      const response = await page.request.post(`/api/v1/registrations/${id}/documents`, {
+        headers,
+        multipart: { documentType, file: pdf(`${documentType}.pdf`) },
+      });
+      expect(response.status()).toBe(201);
+      return ((await response.json()) as { data: { id: string } }).data.id;
+    };
+    const address = { houseNumber: "12", streetName: "Bekaji Road", city: "Yola", lga: "Yola North", state: "Adamawa" };
+    const director = async (surname: string, firstName: string, dateOfBirth: string, gender: string) => ({
+      surname,
+      firstName,
+      dateOfBirth,
+      gender,
+      nationality: "Nigerian",
+      phone: "0803 123 4567",
+      email: `${firstName.toLowerCase()}@example.com`,
+      idCard: [await upload("director_id_card")],
+      signature: [await upload("director_signature")],
+      homeAddress: address,
+    });
+    const draft = (await (await page.request.get(`/api/v1/registrations/${id}/draft`, { headers })).json()) as { data: { version: number } };
+    const saved = await page.request.put(`/api/v1/registrations/${id}/draft`, {
+      headers,
+      data: {
+        version: draft.data.version,
+        data: {
+          proposedName: "SUNNY HARVEST FOODS LIMITED",
+          natureOfBusiness: "Food processing",
+          objectives: "To process, package and distribute grains and cereals across Nigeria.",
+          businessAddress: address,
+          functionalEmail: "info@sunnyharvest.example",
+          directors: [await director("BELLO", "AMINA", "1980-04-12", "FEMALE"), await director("OKAFOR", "CHIDI", "1981-04-12", "MALE")],
+        },
+      },
+    });
+    expect(saved.status()).toBe(200);
+
+    await page.reload();
+    await page.getByRole("button", { name: "Save and continue" }).click();
+
+    // A director's calendar stops at the last birthday of someone turning 18 today (UTC, as the server counts).
+    const today = new Date().toISOString().slice(0, 10);
+    const eighteenYearsAgo = `${Number(today.slice(0, 4)) - 18}${today.slice(4)}`.replace(/-02-29$/, "-02-28");
+    await expect(page.locator("#field-directors-0-dateOfBirth")).toHaveAttribute("max", eighteenYearsAgo);
+    await page.getByRole("button", { name: "Save and continue" }).click();
+    await expect(page.getByRole("heading", { level: 2, name: "Shareholders" })).toBeVisible();
+    // Shareholders may be any age, but not born in the future.
+    await expect(page.locator("#field-shareholders-0-dateOfBirth")).toHaveAttribute("max", today);
+
+    // One click adds both directors, filling the empty first shareholder; files are not copied.
+    await page.getByRole("button", { name: "Add all 2 directors as shareholders" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Added 2 directors as shareholders" })).toContainText("files are not copied");
+    await expect(page.locator("#field-shareholders-0-surname")).toHaveValue("BELLO");
+    await expect(page.locator("#field-shareholders-1-firstName")).toHaveValue("CHIDI");
+    await expect(page.locator("#field-shareholders-1-homeAddress-city")).toHaveValue("Yola");
+
+    // Undo puts the list back; then one shareholder is filled in from one director.
+    await page.getByRole("button", { name: "Undo" }).click();
+    await expect(page.locator("#field-shareholders-0-surname")).toHaveValue("");
+    await expect(page.locator("#field-shareholders-1-surname")).toHaveCount(0);
+    await page.getByLabel("Is this one of your directors? Fill in their details").selectOption({ label: "BELLO AMINA" });
+    await page.getByRole("button", { name: "Fill in", exact: true }).click();
+    await expect(page.locator("#field-shareholders-0-surname")).toHaveValue("BELLO");
+    // Only the director not yet listed is offered now.
+    await page.getByRole("button", { name: "Add OKAFOR CHIDI as a shareholder" }).click();
+    await expect(page.locator("#field-shareholders-1-surname")).toHaveValue("OKAFOR");
+
+    // Shares take commas and are shown with them, typed or pasted; each holder's percentage follows.
+    const first = page.locator("#field-shareholders-0-sharesAllotted");
+    await first.pressSequentially("1500000");
+    await expect(first).toHaveValue("1,500,000");
+    await page.locator("#field-shareholders-1-sharesAllotted").fill("500,000");
+    await expect(page.locator("#field-shareholders-1-sharesAllotted")).toHaveValue("500,000");
+    await expect(page.getByText("75% of 2,000,000 shares in total")).toBeVisible();
+    const table = page.getByRole("table", { name: "Share allocation" });
+    await expect(table.getByRole("row", { name: /OKAFOR CHIDI/ })).toContainText("25%");
+    await expect(table.getByRole("row", { name: /Total/ })).toContainText("2,000,000");
+    await expectAccessible(page);
+
+    // Autosaved as plain numbers.
+    await expect
+      .poll(async () => {
+        const stored = (await (await page.request.get(`/api/v1/registrations/${id}/draft`, { headers })).json()) as {
+          data: { data: { shareholders?: { sharesAllotted?: string }[] } };
+        };
+        return stored.data.data.shareholders?.map((s) => s.sharesAllotted);
+      }, SLOW)
+      .toEqual(["1500000", "500000"]);
+  });
 });
 
 async function documentId(page: Page) {

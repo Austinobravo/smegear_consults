@@ -2,7 +2,7 @@
 
 import { ArrowLeft, ArrowRight, CircleAlert, CloudCheck, CloudOff, Pencil, RefreshCw, Send, TriangleAlert } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -11,10 +11,13 @@ import { Stepper } from "@/components/ui/stepper";
 import type { UploadState } from "@/components/uploads/file-upload";
 import { isVisible, missingRequired, progress as formProgress, topLevelFields } from "@/registration-engine/conditions";
 import { documentLabel, stepOfDocument, stepOfPath } from "@/registration-engine/labels";
+import { todayIso } from "@/registration-engine/formats";
+import { answerNumber, formatCount, formatPercent } from "@/registration-engine/numbers";
 import type { Field, FileField, FormValue, FormValues, ServiceDefinition } from "@/registration-engine/types";
 
 import * as api from "./api";
 import { type FileInfo, FieldView, fieldId, FormContext, type FormContextValue } from "./field-view";
+import { sharesIn } from "./group-tools";
 import { getAt, type Path, pathKey, setAt } from "./values";
 
 export type CorrectionView = {
@@ -51,6 +54,10 @@ type Props = {
 type SaveState = "idle" | "saving" | "saved" | "error" | "conflict";
 
 const AUTOSAVE_DELAY_MS = 1500;
+
+const noSubscription = () => () => {};
+/** Today as the server counts it (UTC); null during server rendering, so the date is read in the browser only. */
+const useToday = () => useSyncExternalStore(noSubscription, () => todayIso(), () => null);
 const REQUIRED_MESSAGE = "This field is required.";
 
 /** Repeating groups start with their minimum number of items, so the first one is ready to fill in. */
@@ -87,6 +94,7 @@ export function RegistrationForm(props: Props) {
   const [dirty, setDirty] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [banner, setBanner] = useState<string | null>(null);
+  const today = useToday();
 
   const valuesRef = useRef(values);
   const versionRef = useRef(props.initialVersion);
@@ -231,6 +239,7 @@ export function RegistrationForm(props: Props) {
       files,
       uploads,
       maxFileBytes: props.maxFileBytes,
+      today,
       disabled: submitting || saveState === "conflict",
       filesLocked: amending,
       flagged,
@@ -246,6 +255,11 @@ export function RegistrationForm(props: Props) {
           const list = getAt(current, path);
           return setAt(current, path, [...(Array.isArray(list) ? (list as FormValues[]) : []), {}]);
         }),
+      replaceList: (path, list) => {
+        const prefix = `${pathKey(path)}.`;
+        setErrors((current) => Object.fromEntries(Object.entries(current).filter(([key]) => !key.startsWith(prefix))));
+        update((current) => setAt(current, path, list));
+      },
       removeItem: (path, index) => {
         // Errors are keyed by position, so they no longer line up after a removal.
         setErrors({});
@@ -255,7 +269,7 @@ export function RegistrationForm(props: Props) {
         });
       },
     }),
-    [values, errors, files, uploads, props.maxFileBytes, submitting, saveState, amending, flagged, clearError, update, upload, removeFile, retryUpload],
+    [values, errors, files, uploads, props.maxFileBytes, today, submitting, saveState, amending, flagged, clearError, update, upload, removeFile, retryUpload],
   );
 
   // ── Navigation ────────────────────────────────────────────────────────────
@@ -426,7 +440,7 @@ export function RegistrationForm(props: Props) {
                       {section.description ? <p className="text-sm text-slate-600">{section.description}</p> : null}
                     </div>
                     {section.fields.map((field) => (
-                      <FieldView key={field.key} field={field} path={[field.key]} scope={values} />
+                      <FieldView key={field.key} field={field} path={[field.key]} scope={values} siblings={section.fields} />
                     ))}
                   </section>
                 ))}
@@ -588,8 +602,19 @@ function CorrectionPanel({
   );
 }
 
-function formatValue(field: Field, value: FormValue, files: Record<string, FileInfo>): string {
+/** The other items of a repeating group, for a number shown as a share of their total. */
+type Siblings = { items: readonly FormValues[]; index: number };
+
+function formatValue(field: Field, value: FormValue, files: Record<string, FileInfo>, siblings?: Siblings): string {
   if (value === undefined || value === "") return "Not provided";
+  if (field.type === "number") {
+    const n = answerNumber(value);
+    if (n === null) return String(value);
+    const shown = field.grouping ? formatCount(n) : String(n);
+    if (!field.shareOfTotal || !siblings) return shown;
+    const { percentages } = sharesIn(siblings.items, field.key);
+    return `${shown} (${formatPercent(percentages[siblings.index] ?? 0)})`;
+  }
   if (field.type === "file") return ((value as string[]) ?? []).map((id) => files[id]?.filename ?? "Uploaded file").join(", ");
   if (field.type === "checkbox") return value === true ? "Yes" : "No";
   if (field.type === "select" || field.type === "radio") return field.options.find((o) => o.value === value)?.label ?? String(value);
@@ -600,7 +625,19 @@ function formatValue(field: Field, value: FormValue, files: Record<string, FileI
   return String(value);
 }
 
-function ReviewFields({ fields, scope, root, files }: { fields: readonly Field[]; scope: FormValues; root: FormValues; files: Record<string, FileInfo> }) {
+function ReviewFields({
+  fields,
+  scope,
+  root,
+  files,
+  siblings,
+}: {
+  fields: readonly Field[];
+  scope: FormValues;
+  root: FormValues;
+  files: Record<string, FileInfo>;
+  siblings?: Siblings;
+}) {
   return (
     <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-[minmax(10rem,1fr)_2fr]">
       {fields
@@ -621,7 +658,7 @@ function ReviewFields({ fields, scope, root, files }: { fields: readonly Field[]
                           {field.repeat.itemLabel} {index + 1}
                         </p>
                       ) : null}
-                      <ReviewFields fields={field.fields} scope={item} root={root} files={files} />
+                      <ReviewFields fields={field.fields} scope={item} root={root} files={files} siblings={field.repeat ? { items, index } : undefined} />
                     </div>
                   ))}
                 </dd>
@@ -631,7 +668,7 @@ function ReviewFields({ fields, scope, root, files }: { fields: readonly Field[]
           return (
             <div key={field.key} className="contents">
               <dt className="text-sm text-slate-600">{field.label}</dt>
-              <dd className="text-sm font-medium break-words text-slate-900">{formatValue(field, value, files)}</dd>
+              <dd className="text-sm font-medium break-words text-slate-900">{formatValue(field, value, files, siblings)}</dd>
             </div>
           );
         })}

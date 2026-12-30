@@ -2,6 +2,7 @@ import { z } from "@/lib/zod";
 
 import { LIMITS } from "@/registration-engine/fields";
 import { REGISTRATION_RULES } from "@/registration-engine/rules";
+import { shareSummary as sharesOf } from "@/registration-engine/numbers";
 
 import {
   address,
@@ -57,11 +58,7 @@ const witness = z.strictObject({
 
 /** Total shares and each shareholder's percentage, rounded to two places (display only). */
 export function shareSummary(shareholders: readonly { sharesAllotted: number }[]) {
-  const total = shareholders.reduce((sum, s) => sum + s.sharesAllotted, 0);
-  return {
-    total,
-    percentages: shareholders.map((s) => (total === 0 ? 0 : Math.round((s.sharesAllotted / total) * 10_000) / 100)),
-  };
+  return sharesOf(shareholders.map((s) => s.sharesAllotted));
 }
 
 const personKey = (p: { surname: string; firstName: string; dateOfBirth: string }) =>

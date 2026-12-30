@@ -18,6 +18,7 @@ import {
   squish,
   todayIso,
 } from "@/registration-engine/formats";
+import { parseGroupedNumber } from "@/registration-engine/numbers";
 import { LIMITS } from "@/registration-engine/fields";
 import { NIGERIAN_STATES } from "@/registration-engine/nigeria";
 
@@ -105,7 +106,8 @@ export const number = ({ min, max, integer = false }: { min?: number; max?: numb
   if (integer) schema = schema.int("Enter a whole number.");
   if (min !== undefined) schema = schema.min(min, `Must be at least ${min}.`);
   if (max !== undefined) schema = schema.max(max, `Must be at most ${max}.`);
-  return z.preprocess((value) => (typeof value === "string" && value.trim() !== "" ? Number(value) : value), schema);
+  // Strings may carry thousands separators ("500,000"); badly placed commas are refused, not guessed at.
+  return z.preprocess((value) => (typeof value === "string" && value.trim() !== "" ? (parseGroupedNumber(value) ?? Number.NaN) : value), schema);
 };
 
 /** References to files already uploaded (Phase 6 issues the ids); the submission attaches them. */

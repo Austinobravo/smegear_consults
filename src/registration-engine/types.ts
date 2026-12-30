@@ -50,7 +50,16 @@ export type TextField = FieldBase & {
 export type EmailField = FieldBase & { type: "email"; autoComplete?: string };
 export type PhoneField = FieldBase & { type: "phone"; autoComplete?: string };
 
-export type NumberField = FieldBase & { type: "number"; min?: number; max?: number; integer?: boolean };
+export type NumberField = FieldBase & {
+  type: "number";
+  min?: number;
+  max?: number;
+  integer?: boolean;
+  /** Shown with thousands separators (500,000); commas typed or pasted are accepted. */
+  grouping?: boolean;
+  /** In a repeating group: each item's share of the total across the items (shareholders' shares). */
+  shareOfTotal?: boolean;
+};
 
 export type DateField = FieldBase & {
   type: "date";
@@ -90,6 +99,12 @@ export type GroupField = FieldBase & {
   type: "group";
   fields: readonly Field[];
   repeat?: { min: number; max: number; itemLabel: string; addLabel: string };
+  /**
+   * Repeating groups only: items can be filled in from another top-level
+   * repeating group (a shareholder from a director). Only the listed fields are
+   * copied, and never files: an upload is tied to one document and is attached once.
+   */
+  copyFrom?: { group: string; itemLabel: string; fields: readonly string[] };
 };
 
 export type Field =

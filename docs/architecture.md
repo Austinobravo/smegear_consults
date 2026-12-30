@@ -118,6 +118,7 @@ Every data access goes through a policy function. Nothing reads role information
 - Roles and permissions are rows (`AdminRole`, `AdminPermission`, joins plus per-user grant/deny overrides). Permission keys are a TypeScript union, seeded into the database, so a typo fails compilation. Permissions are resolved from the database on each request, never from the token.
 - Two Auth.js instances in one app work as designed (Phase 4): separate `basePath`, secret and cookie names, verified by the e2e suite (a customer session is redirected away from `/admin`). The hand-rolled fallback was not needed.
 - Admin sessions: 24 hours maximum, 8 hours idle. Permissions are reloaded with the session on every request.
+- A browser can hold a staff and a customer session at once. API routes that accept both use the staff session, unless the page sends `x-smegear-session: customer` or `staff` (`src/lib/api/session-header.ts`). The browser API client sends it from the page's path: pages under `/admin` act as staff, all others as the customer. The header only chooses between sessions the browser already holds, so it grants nothing.
 - There are no default staff credentials. The first super admin is created on the server with `npm run admin:create`.
 
 ### 4.3 External API clients: API keys

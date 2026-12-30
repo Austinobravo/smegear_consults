@@ -69,6 +69,30 @@ describe("service definitions", () => {
     }
   });
 
+  it("copies items only between top-level repeating groups, field for field, and never files", () => {
+    let checked = 0;
+    for (const definition of Object.values(serviceDefinitions)) {
+      const top = topLevelFields(definition);
+      for (const target of top) {
+        if (target.type !== "group" || !target.copyFrom) continue;
+        checked++;
+        const where = `${definition.slug}.${target.key}`;
+        expect(target.repeat, where).toBeDefined();
+        const source = top.find((f) => f.key === target.copyFrom!.group);
+        expect(source?.type === "group" && source.repeat, `${where} copies from a repeating group`).toBeTruthy();
+        if (source?.type !== "group") continue;
+        for (const key of target.copyFrom.fields) {
+          const to = target.fields.find((f) => f.key === key);
+          const from = source.fields.find((f) => f.key === key);
+          expect(to, `${where}.${key}`).toBeDefined();
+          expect(from?.type, `${where}.${key} in ${source.key}`).toBe(to?.type);
+          expect(to?.type, `${where}.${key}: files are never copied`).not.toBe("file");
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(0);
+  });
+
   it("is plain JSON, so it can be published as a definition version", () => {
     for (const definition of Object.values(serviceDefinitions)) {
       expect(JSON.parse(JSON.stringify(definition))).toEqual(definition);

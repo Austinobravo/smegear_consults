@@ -110,6 +110,9 @@ new random key (a UUID) for each logical operation.
 120 changes per minute. Responses include `RateLimit-Remaining`; a `429` includes `Retry-After`. Sign-in,
 uploads and other sensitive actions have tighter limits (see [security.md](security.md)).
 
+**Numbers in answers.** Number fields accept a JSON number (`1500000`) or a string, with or without
+thousands separators (`"1500000"`, `"1,500,000"`). Misplaced commas (`"1,50,000"`) are refused, not guessed at.
+
 **Sensitive fields.** Identity and bank numbers are encrypted at rest and returned **masked**: all but the last
 four characters are replaced with `•`. Customers and partners can never read them back in full.
 

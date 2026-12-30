@@ -858,7 +858,9 @@ function changedPaths(before: unknown, after: unknown, prefix = ""): string[] {
  * a typo the applicant reported. Validation is exactly the applicant's: nothing
  * is bypassed. The rows are rebuilt as at a resubmission, the status does not
  * change, and the audit records which fields changed, never their values.
- * Files cannot be changed here: staff ask the applicant for new ones.
+ * A file can be replaced by a new one of the same document (staged through
+ * the staff documents endpoint); the old one is kept as superseded history.
+ * Files cannot be taken away without a replacement.
  */
 export async function amendAnswers(
   staff: StaffActor,
@@ -879,11 +881,6 @@ export async function amendAnswers(
   const answers = pruneHidden(definition, input.values as FormValues);
   const previous = JSON.parse(getCipher().decrypt(application.submittedData, submittedContext(application.id))) as FormValues;
 
-  const before = uploadIdsIn(definition, previous).sort().join();
-  const after = uploadIdsIn(definition, validation.data).sort().join();
-  if (before !== after) {
-    return { ok: false, reason: "invalid_uploads", issues: [{ path: "", message: "Files cannot be changed here. Ask the applicant for new files with a correction request." }] };
-  }
   const changed = changedPaths(previous, answers);
 
   try {
@@ -899,8 +896,16 @@ export async function amendAnswers(
       await clearSubmittedRows(tx, application.id);
       const ctx = new PersistContext(tx, application.id, definition);
       await (persisters[slug] as (c: PersistContext, d: unknown) => Promise<void>)(ctx, validation.data);
-      // Same files, so every document is kept and only re-linked to the rebuilt people and products.
-      await reconcileDocuments(tx, { type: "ADMIN", id: staff.adminId }, application.id, ctx.documents);
+      // Kept files are re-linked to the rebuilt people and products; new ones supersede the files they replace.
+      const documents = await reconcileDocuments(tx, { type: "ADMIN", id: staff.adminId }, application.id, ctx.documents);
+      if (documents.removed > 0) {
+        // The applicant's files are never deleted by staff: each one taken out needs a replacement of the same document.
+        throw new Abort({
+          ok: false,
+          reason: "invalid_uploads",
+          issues: [{ path: "", message: "A file was removed without a replacement. Upload a new file in its place, or keep the old one." }],
+        });
+      }
       await recordAudit(
         {
           actorType: "ADMIN",
@@ -910,7 +915,7 @@ export async function amendAnswers(
           entityId: application.id,
           meta: input.meta,
           requestId: input.requestId,
-          metadata: { reference: application.reference, fields: changed.slice(0, 50) },
+          metadata: { reference: application.reference, fields: changed.slice(0, 50), documentsReplaced: documents.replaced },
         },
         tx,
       );

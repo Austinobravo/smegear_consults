@@ -93,6 +93,7 @@ import {
   listQuery,
   staffListQuery,
   documentsQuery,
+  formFileParams,
   issuedDocumentParams,
   registrationNumberBody,
   noteBody,
@@ -179,6 +180,7 @@ export type Operation = {
     | { status: 204; description: string }
     | { status: 200; description: string; csv: true }
     | { status: 200; description: string; file: "application/json" }
+    | { status: 200; description: string; binary: readonly string[] }
     | { status: 303; description: string };
   errors: readonly number[];
   rateLimit?: string;
@@ -458,6 +460,22 @@ export const OPERATIONS: readonly Operation[] = [
   },
   {
     method: "get",
+    path: "/registrations/{id}/files/{uploadId}",
+    tag: "Documents",
+    summary: "View a file from an application's form",
+    description: [
+      "The file itself, served inline, so a form can preview the files in its answers. For a file attached to the application: its owner, or staff with documents.read; every view is audited. For a file not yet attached: only the person who uploaded it, for this application.",
+      "A browser signed in to both portals can add `?session=customer` or `?session=staff` to choose which session the request uses (the same as the `x-smegear-session` header); it grants nothing on its own.",
+    ].join("\n\n"),
+    auth: ["customer", "admin"],
+    permission: "documents.read",
+    params: formFileParams,
+    success: { status: 200, description: "The file, with the type checked when it was uploaded.", binary: ["application/pdf", "image/jpeg", "image/png", "image/webp"] },
+    errors: [400, 401, 403, 404, 429, 502, 503],
+    rateLimit: "300 files per hour per viewer, shared with download links.",
+  },
+  {
+    method: "get",
     path: "/registrations/{id}/history",
     tag: "Registrations",
     summary: "Get an application's status history",
@@ -660,11 +678,25 @@ export const OPERATIONS: readonly Operation[] = [
     errors: [400, 401, 403, 404, 409, 415, 422],
   },
   {
+    method: "post",
+    path: "/admin/registrations/{id}/documents",
+    tag: "Admin",
+    summary: "Upload a replacement file while amending",
+    description: `For a SUBMITTED, UNDER_REVIEW or RESUBMITTED application. Put the returned id in place of the old file's id in the answers sent to PUT /admin/registrations/{id}/answers; the new file is attached then, and the old one is kept as superseded history. ${UPLOAD_NOTES}`,
+    auth: ["admin"],
+    permission: "registrations.update",
+    params: idParams,
+    body: { schema: uploadFormSchema(false), multipart: true },
+    success: { status: 201, description: "Uploaded and staged.", data: stagedUploadSchema },
+    errors: [400, 401, 403, 404, 409, 413, 415, 422, 429, 502, 503],
+    rateLimit: "60 uploads per hour per caller; at most 100 unsubmitted files.",
+  },
+  {
     method: "put",
     path: "/admin/registrations/{id}/answers",
     tag: "Admin",
     summary: "Amend the submitted answers",
-    description: "While SUBMITTED, UNDER_REVIEW or RESUBMITTED. Validated exactly like a submission; files cannot change (422 INVALID_UPLOADS). Version-guarded. Also needs `registrations.reveal_sensitive`, since the answers are sent in full. The audit lists the changed fields, never their values.",
+    description: "While SUBMITTED, UNDER_REVIEW or RESUBMITTED. Validated exactly like a submission. A file can be replaced with one uploaded through POST /admin/registrations/{id}/documents (the old one is kept as superseded history); a file removed without a replacement is refused (422 INVALID_UPLOADS). Version-guarded. Also needs `registrations.reveal_sensitive`, since the answers are sent in full. The audit lists the changed fields, never their values.",
     auth: ["admin"],
     permission: "registrations.update",
     params: idParams,
@@ -1851,8 +1883,13 @@ export function buildOpenApiDocument(serverUrl: string) {
         headers: { "Content-Disposition": { schema: { type: "string" }, description: "attachment; filename=…" } },
         content: { [op.success.file]: { schema: { type: "object", additionalProperties: true } } },
       };
-    }
-    else if (op.success.status === 303) {
+    } else if ("binary" in op.success) {
+      responses["200"] = {
+        description: op.success.description,
+        headers: { "Content-Disposition": { schema: { type: "string" }, description: "inline; filename*=UTF-8''…" } },
+        content: Object.fromEntries(op.success.binary.map((mime) => [mime, { schema: { type: "string", format: "binary" } }])),
+      };
+    } else if (op.success.status === 303) {
       responses["303"] = {
         description: op.success.description,
         headers: { Location: { schema: { type: "string", format: "uri" }, description: "The signed link." } },

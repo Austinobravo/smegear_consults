@@ -1,4 +1,4 @@
-import { SESSION_HEADER, sessionKindForPath } from "@/lib/api/session-header";
+import { SESSION_HEADER, SESSION_QUERY, sessionKindForPath } from "@/lib/api/session-header";
 import type { FormValues } from "@/registration-engine/types";
 
 /**
@@ -68,6 +68,10 @@ export const cancelApplication = (applicationId: string, version: number, reason
 export const amendAnswers = (applicationId: string, version: number, data: FormValues) =>
   send<{ version: number; changed: string[] }>("PUT", `/api/v1/admin/registrations/${applicationId}/answers`, { version, data });
 
+/** A file in an application's form, served inline (preview or new tab). Carries the session choice: links cannot send headers. */
+export const formFileUrl = (applicationId: string, uploadId: string, session: "customer" | "staff") =>
+  `/api/v1/registrations/${applicationId}/files/${uploadId}?${SESSION_QUERY}=${session}`;
+
 export const deleteUpload = (uploadId: string) => send<void>("DELETE", `/api/v1/uploads/${uploadId}`);
 
 export type UploadedFile = { id: string; filename: string; bytes: number; mime: string };
@@ -81,13 +85,15 @@ export function uploadDocument(
   documentType: string,
   file: File,
   onProgress: (percent: number) => void,
+  /** Staff amending a submitted application: the file replaces one of its documents. */
+  { staffReplacement = false }: { staffReplacement?: boolean } = {},
 ): { promise: Promise<ApiResult<UploadedFile>>; abort: () => void } {
   const xhr = new XMLHttpRequest();
   const promise = new Promise<ApiResult<UploadedFile>>((resolve) => {
     const form = new FormData();
     form.set("documentType", documentType);
     form.set("file", file);
-    xhr.open("POST", `/api/v1/registrations/${applicationId}/documents`);
+    xhr.open("POST", staffReplacement ? `/api/v1/admin/registrations/${applicationId}/documents` : `/api/v1/registrations/${applicationId}/documents`);
     xhr.withCredentials = true;
     xhr.setRequestHeader(SESSION_HEADER, sessionKind());
     xhr.responseType = "json";

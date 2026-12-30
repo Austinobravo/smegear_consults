@@ -14,7 +14,7 @@ import { loggablePath, recordApiRequest } from "@/modules/api-keys/request-log";
 import type { RegistrationActor } from "@/modules/registrations/actor";
 
 import { ApiError } from "./errors";
-import { SESSION_HEADER } from "./session-header";
+import { SESSION_HEADER, SESSION_QUERY } from "./session-header";
 import { log } from "@/lib/log";
 
 /** Who is calling an API route, resolved by `defineRoute`. */
@@ -113,7 +113,8 @@ async function resolveActor(
   // Cookie sessions. A browser signed in to both portals says which one a page
   // belongs to (SESSION_HEADER); it only chooses between sessions it already
   // holds. Without the header, a staff session wins where both are allowed.
-  const preferred = request.headers.get(SESSION_HEADER);
+  // Images and links cannot send headers, so the same choice may come as `?session=`.
+  const preferred = request.headers.get(SESSION_HEADER) ?? new URL(request.url).searchParams.get(SESSION_QUERY);
   let actor: ApiActor | null = null;
   if (allowed.includes("admin") && preferred !== "customer") {
     const admin = await getAdmin();

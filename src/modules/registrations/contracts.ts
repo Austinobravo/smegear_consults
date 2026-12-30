@@ -108,6 +108,7 @@ export const listQuery = z.strictObject({
 
 export const idParams = z.object({ id: z.uuid().meta({ description: "Application id." }) });
 export const issuedDocumentParams = idParams.extend({ documentId: z.uuid().meta({ description: "Issued document id." }) });
+export const formFileParams = idParams.extend({ uploadId: z.uuid().meta({ description: "Upload id, as it appears in the answers." }) });
 
 /** `source=issued` lists only what SME GEAR delivered on completion. */
 export const documentsQuery = z.strictObject({

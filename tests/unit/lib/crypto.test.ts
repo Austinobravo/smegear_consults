@@ -121,7 +121,8 @@ describe("API keys", () => {
   it("generates keys that parse back and verify, storing only a hash", () => {
     const { key: raw, prefix, secretHash } = generateApiKey(pepper);
     expect(raw).toMatch(/^smg_live_[a-z2-7]{12}_[A-Za-z0-9_-]{43}$/);
-    expect(secretHash).not.toContain(raw.split("_").pop()!);
+    // The secret is everything after the prefix (base64url secrets can contain "_" themselves).
+    expect(secretHash).not.toContain(raw.slice(`smg_live_${prefix}_`.length));
     const parsed = parseApiKey(raw);
     expect(parsed?.prefix).toBe(prefix);
     expect(verifyApiKeySecret(pepper, parsed!.secret, secretHash)).toBe(true);

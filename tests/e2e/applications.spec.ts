@@ -232,6 +232,14 @@ test.describe("customer applications", () => {
     const table = page.getByRole("table", { name: "Share allocation" });
     await expect(table.getByRole("row", { name: /OKAFOR CHIDI/ })).toContainText("25%");
     await expect(table.getByRole("row", { name: /Total/ })).toContainText("2,000,000");
+
+    // An uploaded picture shows as a preview, served from our own address, with a link to open it.
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+    await page.getByLabel("Signature on plain white paper").first().setInputFiles({ name: "signature.png", mimeType: "image/png", buffer: png });
+    const preview = page.getByRole("img", { name: "Preview of signature.png" });
+    await expect(preview).toBeVisible(SLOW);
+    await expect.poll(() => preview.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth), SLOW).toBe(1);
+    await expect(page.getByRole("link", { name: /View signature\.png/ })).toHaveAttribute("href", /\/api\/v1\/registrations\/.+\/files\/.+\?session=customer$/);
     await expectAccessible(page);
 
     // Autosaved as plain numbers.

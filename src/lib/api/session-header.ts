@@ -5,6 +5,8 @@
  * nothing; without it, a staff session wins where both are allowed.
  */
 export const SESSION_HEADER = "x-smegear-session";
+/** The same choice for requests that cannot carry headers (an image or a link): `?session=customer`. */
+export const SESSION_QUERY = "session";
 
 export type SessionKind = "customer" | "staff";
 

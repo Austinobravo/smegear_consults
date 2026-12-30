@@ -1,6 +1,6 @@
 "use client";
 
-import { FileText, Plus, Trash2, TriangleAlert } from "lucide-react";
+import { Eye, FileText, Plus, Trash2, TriangleAlert } from "lucide-react";
 import { createContext, use } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,7 @@ import { isVisible } from "@/registration-engine/conditions";
 import { dateBounds, dateProblem } from "@/registration-engine/dates";
 import type { Field, FileField, FormValue, FormValues, GroupField } from "@/registration-engine/types";
 
+import { formFileUrl } from "./api";
 import { AddAllButton, CopyNotice, FillFromPicker, ShareHint, ShareTable, useCopyFrom } from "./group-tools";
 import { NumberInput } from "./number-input";
 import { getAt, hasErrorWithin, type Path, pathKey } from "./values";
@@ -26,8 +27,10 @@ export type FormContextValue = {
   uploads: Record<string, UploadState>;
   maxFileBytes: number;
   disabled: boolean;
-  /** Files are shown but cannot be added or removed (staff amending submitted answers). */
-  filesLocked: boolean;
+  /** The application the form belongs to, for links to its files. */
+  applicationId: string;
+  /** Which of the browser's sessions the page acts as, for file links (they cannot send headers). */
+  session: "customer" | "staff";
   /** Field paths (list indexes removed) and document types staff asked to correct. */
   flagged: { fields: ReadonlySet<string>; documents: ReadonlySet<string> };
   setValue: (path: Path, value: FormValue) => void;
@@ -271,32 +274,44 @@ function FileFieldView({ field, path }: { field: FileField; path: Path }) {
           <ul className="flex flex-col gap-2">
             {ids.map((uploadId) => {
               const info = form.files[uploadId];
+              const name = info?.filename ?? field.label;
+              const url = formFileUrl(form.applicationId, uploadId, form.session);
               return (
-                <li key={uploadId} className="flex items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3">
-                  <FileText aria-hidden="true" className="size-5 shrink-0 text-emerald-700" />
+                <li key={uploadId} className="flex flex-wrap items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3">
+                  {info?.mime.startsWith("image/") ? (
+                    // Served from our own origin after an access check; a small preview to confirm it is the right picture.
+                    // eslint-disable-next-line @next/next/no-img-element -- a private, per-user file: never optimised or cached by the image service
+                    <img src={url} alt={`Preview of ${name}`} loading="lazy" className="size-14 shrink-0 rounded-lg bg-white object-cover ring-1 ring-emerald-200" />
+                  ) : (
+                    <FileText aria-hidden="true" className="size-5 shrink-0 text-emerald-700" />
+                  )}
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-medium text-slate-900">{info?.filename ?? "Uploaded file"}</p>
                     {info ? <p className="text-xs text-slate-600">{formatBytes(info.bytes)}, uploaded</p> : null}
                   </div>
-                  {form.filesLocked ? null : (
+                  <div className="flex gap-1">
+                    <a
+                      href={url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3 text-sm font-medium text-brand-700 hover:bg-white hover:underline"
+                    >
+                      <Eye aria-hidden="true" className="size-4" />
+                      View<span className="sr-only"> {name} (opens in a new tab)</span>
+                    </a>
                     <Button variant="ghost" size="sm" disabled={form.disabled} onClick={() => form.removeFile(path, uploadId)}>
                       <Trash2 aria-hidden="true" />
-                      Remove<span className="sr-only"> {info?.filename ?? field.label}</span>
+                      {max === 1 ? "Replace" : "Remove"}
+                      <span className="sr-only"> {name}</span>
                     </Button>
-                  )}
+                  </div>
                 </li>
               );
             })}
           </ul>
         </>
       ) : null}
-      {form.filesLocked ? (
-        ids.length === 0 ? (
-          <p className="text-sm text-slate-600">
-            <span className="font-medium text-slate-900">{field.label}:</span> no file.
-          </p>
-        ) : null
-      ) : ids.length < max ? (
+      {ids.length < max ? (
         <FileUpload
           label={ids.length > 0 ? `Add another file (up to ${max})` : field.label}
           description={ids.length > 0 ? undefined : field.description}
@@ -351,7 +366,7 @@ function RepeatingGroupView({ field, path, items, error }: { field: GroupField; 
   // Only top-level groups are copied from (a shareholder from a director).
   const sourceValue = field.copyFrom ? form.root[field.copyFrom.group] : undefined;
   const sources = Array.isArray(sourceValue) ? (sourceValue as FormValues[]) : [];
-  const copy = useCopyFrom(field, items, sources, (list) => form.replaceList(path, list), { filesLocked: form.filesLocked });
+  const copy = useCopyFrom(field, items, sources, (list) => form.replaceList(path, list));
   const shareField = field.fields.find((f) => f.type === "number" && f.shareOfTotal);
   return (
     <section aria-labelledby={`${fieldId(path)}-title`} className="flex flex-col gap-4">

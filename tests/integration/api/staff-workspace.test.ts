@@ -268,7 +268,7 @@ describe("staff review tools", () => {
     }
   });
 
-  it("amends submitted answers with the applicant's validation; files and drafts are out of bounds", async () => {
+  it("amends submitted answers with the applicant's validation; unknown files and decided applications are refused", async () => {
     const { id, version, values } = await submitted("trademark");
     const officer = await createStaff(t.prisma, "REGISTRATION_OFFICER");
     as({ admin: officer });

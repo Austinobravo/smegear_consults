@@ -23,6 +23,8 @@ export const MAX_STAGED_UPLOADS = 100;
 
 /** Statuses an application accepts new files in: a draft, or corrections staff asked for. */
 const OPEN_FOR_UPLOADS = ["DRAFT", "ACTION_REQUIRED"] as const;
+/** Statuses staff can amend submitted answers in, replacing files too (same list as AMENDABLE_STATUSES). */
+const OPEN_FOR_STAFF_REPLACEMENT = ["SUBMITTED", "UNDER_REVIEW", "RESUBMITTED"] as const;
 
 export type UploadFailure =
   | { ok: false; reason: "storage_unavailable" | "storage_failed" | "too_many_staged" }
@@ -67,6 +69,12 @@ export async function stageUpload(
     documentType: string;
     applicationId?: string | null;
     meta?: RequestMeta;
+    /**
+     * Staff (registrations.update, checked by the route) replacing a file of a
+     * submitted application they may amend, whoever owns it. The new file is
+     * staff-owned and tied to that application and document type.
+     */
+    staffReplacement?: boolean;
   },
 ): Promise<{ ok: true; upload: StagedUpload } | UploadFailure> {
   const storage = getDocumentStorage();
@@ -80,12 +88,15 @@ export async function stageUpload(
   let folder: string;
   const env = getEnv();
   if (input.applicationId) {
+    const replacement = input.staffReplacement === true;
+    if (replacement && actor.type !== "ADMIN") throw new Error("Only staff replace files on submitted applications");
     const application = await db.registrationApplication.findFirst({
-      where: { id: input.applicationId, deletedAt: null, ...ownedApplications(actor) },
+      where: { id: input.applicationId, deletedAt: null, ...(replacement ? {} : ownedApplications(actor)) },
       select: { reference: true, status: true, service: { select: { slug: true } } },
     });
     if (!application || !isServiceSlug(application.service.slug)) return { ok: false, reason: "not_found" };
-    if (!(OPEN_FOR_UPLOADS as readonly string[]).includes(application.status)) return { ok: false, reason: "invalid_status" };
+    const open: readonly string[] = replacement ? OPEN_FOR_STAFF_REPLACEMENT : OPEN_FOR_UPLOADS;
+    if (!open.includes(application.status)) return { ok: false, reason: "invalid_status" };
     accepted = documentTypesOf(getServiceDefinition(application.service.slug));
     folder = `${env.CLOUDINARY_FOLDER}/applications/${application.reference}/${input.documentType}`;
   } else {
@@ -293,4 +304,86 @@ export async function documentLink(
     });
   }
   return link;
+}
+
+// ─── Viewing a file from the form ────────────────────────────────────────────
+
+export type FormFileViewer = { kind: "owner"; actor: RegistrationActor } | { kind: "staff"; adminId: string };
+export type ViewedFile = { ok: true; body: ReadableStream<Uint8Array>; mime: string; filename: string; bytes: number };
+
+/** How long to wait for storage before giving up on showing a file. */
+const VIEW_TIMEOUT_MS = 15_000;
+
+/**
+ * The bytes of a file shown in an application's form, so it can be previewed
+ * from our own origin (the page's image policy allows only that). Allowed for:
+ * - a file attached to this application: its owner, or staff (the route
+ *   requires `documents.read`); every view is audited, as for a download link;
+ * - a staged file the viewer uploaded themselves, for this application.
+ */
+export async function viewFormFile(
+  viewer: FormFileViewer,
+  applicationId: string,
+  uploadId: string,
+  meta?: RequestMeta,
+): Promise<ViewedFile | LinkFailure | { ok: false; reason: "storage_failed" }> {
+  const db = getDb();
+  const upload = await db.upload.findFirst({
+    where: { id: uploadId, status: { in: ["STAGED", "ATTACHED"] }, deletedAt: null },
+    select: {
+      id: true,
+      status: true,
+      cloudinaryPublicId: true,
+      resourceType: true,
+      format: true,
+      bytes: true,
+      detectedMime: true,
+      originalFilename: true,
+      applicationId: true,
+      ownerUserId: true,
+      ownerAdminId: true,
+      ownerApiClientId: true,
+      document: { select: { id: true, applicationId: true, documentType: true } },
+    },
+  });
+  if (!upload) return { ok: false, reason: "not_found" };
+
+  const actor: RegistrationActor = viewer.kind === "owner" ? viewer.actor : { type: "ADMIN", id: viewer.adminId };
+  const attachedHere = upload.status === "ATTACHED" && upload.document?.applicationId === applicationId;
+  let allowed = false;
+  if (attachedHere) {
+    allowed =
+      viewer.kind === "staff" ||
+      (await db.registrationApplication.count({ where: { id: applicationId, deletedAt: null, ...ownedApplications(viewer.actor) } })) === 1;
+  } else if (upload.status === "STAGED") {
+    const owner = uploadOwner(actor);
+    const mine = Object.entries(owner).every(([key, id]) => upload[key as keyof typeof owner] === id);
+    allowed = mine && (upload.applicationId === null || upload.applicationId === applicationId);
+  }
+  // Not found rather than forbidden: whether a file exists is not given away.
+  if (!allowed) return { ok: false, reason: "not_found" };
+
+  const link = await signStoredFile(actorKey(actor), upload);
+  if (!link.ok) return link;
+  let response: Response;
+  try {
+    response = await fetch(link.url, { signal: AbortSignal.timeout(VIEW_TIMEOUT_MS), cache: "no-store" });
+  } catch {
+    return { ok: false, reason: "storage_failed" };
+  }
+  if (!response.ok || !response.body) return { ok: false, reason: "storage_failed" };
+
+  if (attachedHere && upload.document) {
+    await recordAudit({
+      actorType: actor.type,
+      actorId: actor.id,
+      action: "document.viewed",
+      entityType: "RegistrationDocument",
+      entityId: upload.document.id,
+      meta,
+      metadata: { applicationId, documentType: upload.document.documentType },
+    });
+  }
+  // The type checked when the file was uploaded, never what storage says.
+  return { ok: true, body: response.body, mime: upload.detectedMime, filename: upload.originalFilename, bytes: upload.bytes };
 }

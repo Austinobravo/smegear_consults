@@ -54,11 +54,18 @@ test.describe("staff portal", () => {
     const notice = await waitForMail(guestEmail, /We have started your/, started);
     expect(notice.text).toContain("as agreed");
 
-    // Staff correct an answer. Files cannot be changed here.
+    // Staff correct an answer and replace a file; the file can be opened first to check it.
     await page.getByRole("link", { name: "Edit answers" }).click();
     await expect(page).toHaveURL(new RegExp(`/admin/applications/${applicationId}/edit$`), SLOW);
     await expect(page.getByLabel("Proposed trademark name")).toHaveValue("NORTHERN GRAINS");
-    await expect(page.getByRole("button", { name: "Remove cac.pdf" })).toHaveCount(0);
+    const viewLink = page.getByRole("link", { name: /View cac\.pdf/ });
+    const viewed = await page.request.get((await viewLink.getAttribute("href"))!);
+    expect(viewed.status()).toBe(200);
+    expect(viewed.headers()["content-type"]).toBe("application/pdf");
+    expect((await viewed.body()).subarray(0, 5).toString("latin1")).toBe("%PDF-");
+    await page.getByRole("button", { name: "Remove cac.pdf" }).click();
+    await page.getByRole("button", { name: "CAC documents", exact: true }).setInputFiles(pdf("cac-signed.pdf"));
+    await expect(page.getByRole("button", { name: "Remove cac-signed.pdf" })).toBeVisible(SLOW);
     await page.getByLabel("Proposed trademark name").fill("NORTHERN GRAIN CO");
     // Nothing is saved until the end, so the step button only moves on.
     await page.getByRole("button", { name: "Continue", exact: true }).click();
@@ -66,6 +73,8 @@ test.describe("staff portal", () => {
     await page.getByRole("button", { name: "Save changes" }).click();
     await expect(page).toHaveURL(new RegExp(`/admin/applications/${applicationId}\\?amended=1$`), SLOW);
     await expect(page.getByRole("definition").filter({ hasText: "NORTHERN GRAIN CO" })).toBeVisible();
+    // The new file is the current one; the old one is kept in the history.
+    await expect(page.getByText("cac-signed.pdf").first()).toBeVisible();
 
     // An internal note.
     await page.getByLabel("New internal note").fill("Applicant called in; prefers email updates.");
@@ -113,7 +122,7 @@ test.describe("staff portal", () => {
     await expect(page).toHaveURL(new RegExp(`/admin/applications/${applicationId}/edit$`), SLOW);
     await expect(page.getByText("Corrections requested from the applicant")).toBeVisible();
     await expect(page.getByLabel("Proposed trademark name")).toHaveValue("NORTHERN GRAIN CO");
-    await page.getByRole("button", { name: "Remove cac.pdf" }).click();
+    await page.getByRole("button", { name: "Remove cac-signed.pdf" }).click();
     // The corrections screen also has a review note for this document, so the upload is found by its role.
     await page.getByRole("button", { name: "CAC documents", exact: true }).setInputFiles(pdf("cac-clear.pdf"));
     await expect(page.getByRole("button", { name: "Remove cac-clear.pdf" })).toBeVisible(SLOW);

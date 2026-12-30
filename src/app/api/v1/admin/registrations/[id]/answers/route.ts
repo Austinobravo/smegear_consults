@@ -16,7 +16,7 @@ export const GET = defineRoute({ auth: ["admin"], permission: "registrations.rea
 /**
  * Amends the submitted answers while the application is submitted, under review
  * or resubmitted (registrations.update and registrations.reveal_sensitive). Validated exactly like a submission;
- * files cannot change. The audit lists which fields changed.
+ * a file can be replaced (POST .../documents first), never removed without a replacement. The audit lists which fields changed.
  */
 export const PUT = defineRoute({ auth: ["admin"], permission: "registrations.update", params: idParams }, async ({ request, requestId, actor, params, meta }) => {
   // Amending means sending the answers in full, identity and bank numbers included.

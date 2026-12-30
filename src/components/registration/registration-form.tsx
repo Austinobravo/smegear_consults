@@ -30,7 +30,8 @@ export type CorrectionView = {
  * - `applicant`: a customer with their own draft or corrections (autosaved);
  * - `staff`: a staff member with a draft they started for someone (autosaved);
  * - `amend`: a staff member correcting submitted answers. Nothing is saved until
- *   "Save changes", files cannot change, and the status stays as it is.
+ *   "Save changes", and the status stays as it is. A file can be replaced (the
+ *   old one is kept as history), but not removed without a replacement.
  */
 export type FormMode = "applicant" | "staff" | "amend";
 
@@ -186,8 +187,12 @@ export function RegistrationForm(props: Props) {
       clearError(key);
       clearError(`doc:${field.documentType}`);
       setUploads((current) => ({ ...current, [key]: { status: "uploading", fileName: file.name, progress: 0 } }));
-      const { promise } = api.uploadDocument(applicationId, field.documentType, file, (percent) =>
-        setUploads((current) => ({ ...current, [key]: { status: "uploading", fileName: file.name, progress: percent } })),
+      const { promise } = api.uploadDocument(
+        applicationId,
+        field.documentType,
+        file,
+        (percent) => setUploads((current) => ({ ...current, [key]: { status: "uploading", fileName: file.name, progress: percent } })),
+        { staffReplacement: amending },
       );
       void promise.then((result) => {
         if (!result.ok) {
@@ -208,7 +213,7 @@ export function RegistrationForm(props: Props) {
         });
       });
     },
-    [applicationId, clearError, update],
+    [applicationId, amending, clearError, update],
   );
 
   const retryUpload = useCallback(
@@ -241,7 +246,8 @@ export function RegistrationForm(props: Props) {
       maxFileBytes: props.maxFileBytes,
       today,
       disabled: submitting || saveState === "conflict",
-      filesLocked: amending,
+      applicationId,
+      session: mode === "applicant" ? "customer" : "staff",
       flagged,
       setValue: (path, value: FormValue) => {
         clearError(pathKey(path));
@@ -269,7 +275,7 @@ export function RegistrationForm(props: Props) {
         });
       },
     }),
-    [values, errors, files, uploads, props.maxFileBytes, today, submitting, saveState, amending, flagged, clearError, update, upload, removeFile, retryUpload],
+    [applicationId, mode, values, errors, files, uploads, props.maxFileBytes, today, submitting, saveState, flagged, clearError, update, upload, removeFile, retryUpload],
   );
 
   // ── Navigation ────────────────────────────────────────────────────────────

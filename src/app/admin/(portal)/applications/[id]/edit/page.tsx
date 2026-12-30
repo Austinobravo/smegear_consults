@@ -136,7 +136,7 @@ async function EditContent({ params }: { params: Promise<{ id: string }> }) {
   await recordAudit({ actorType: "ADMIN", actorId: admin.adminId, action: "registration.answers_opened", entityType: "RegistrationApplication", entityId: id, metadata: { reference: application.reference } });
   return (
     <div className="flex flex-col gap-6">
-      {header("Amend submitted answers", "Nothing changes until you save. Files cannot be changed here: ask the applicant with a correction request.")}
+      {header("Amend submitted answers", "Nothing changes until you save. To change a file, choose Replace and upload the new one: the old file is kept in the history.")}
       <RegistrationForm
         key={`amend:${answers.version}`}
         mode="amend"

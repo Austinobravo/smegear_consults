@@ -16,6 +16,7 @@ const ACTION_LABELS: Record<string, string> = {
   "registration.deleted": "deleted an application",
   "document.reviewed": "reviewed a document",
   "document.link_issued": "opened a document",
+  "document.viewed": "viewed a document in a form",
   "staff.invited": "invited a staff member",
   "staff.updated": "changed a staff account",
   "staff.sessions_revoked": "signed a staff member out",

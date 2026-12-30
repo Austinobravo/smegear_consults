@@ -93,13 +93,11 @@ export function useCopyFrom(
   items: FormValues[],
   sources: FormValues[],
   replaceList: (list: FormValues[]) => void,
-  { filesLocked = false }: { filesLocked?: boolean } = {},
 ) {
   const [notice, setNotice] = useState<Notice | null>(null);
   const copy = field.copyFrom;
   const files = joinWords(fileLabels(field));
-  // Staff amending submitted answers cannot change files, so they are not asked to upload.
-  const filesNote = files && !filesLocked ? ` Upload their ${files} below: files are not copied.` : "";
+  const filesNote = files ? ` Upload their ${files} below: files are not copied.` : "";
   const extra = joinWords(
     field.fields.filter((f) => f.type !== "file" && !copy?.fields.includes(f.key)).map((f) => f.label.charAt(0).toLowerCase() + f.label.slice(1)),
   );
